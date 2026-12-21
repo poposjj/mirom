@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""
-GUI 全自动化遍历测试 —— 逐个按钮/菜单/控件点一遍, 验证"能不能按、按了什么效果"。
-
-分两阶段:
-  A 阶段: 纯界面交互 (不联网, 秒级)
-  B 阶段: 真下载 + 暂停/继续/取消 (联网)
-全程 offscreen, 一个窗口都不弹。
-"""
-import os, sys, time, ctypes
+"""离屏测试按钮、快捷键和下载引擎，全部文件使用临时目录。"""
+import hashlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
@@ -17,22 +17,27 @@ sys.path.insert(0, os.path.dirname(ROOT))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import Qt, QTimer, QEventLoop
-from PySide6.QtWidgets import QApplication, QDialog, QMenu
-from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtTest import QTest
 import mirom_gui as G
+import mirom as M
+from test_download import LocalConnection
 
-URL = "https://bigota.d.miui.com/20.5.6/miui_DAVINCI_20.5.6_028480154d_10.0.zip"
-NAME = URL.rsplit("/", 1)[-1]
-OUT = os.path.join(ROOT, "_guitest")
-
-# ⚠ 两条必须先做的准备, 否则测试自己会把自己卡死:
-#   ① 清空下载目录 —— 残留的旧文件会触发"已存在同名文件"模态弹窗, 自动化没有
-#      人去点它, 整个测试就永远停在 box.exec() 上。
-#   ② 给 ConflictDialog 装一个"永不弹窗"的替身 —— 双保险: 万一将来有人在别的
-#      地方造出同名文件, 测试也只是记录一下, 不会挂死。
-import shutil as _sh
-_sh.rmtree(OUT, ignore_errors=True)
-os.makedirs(OUT, exist_ok=True)
+temp = tempfile.TemporaryDirectory()
+OUT = temp.name
+G.SETTINGS_PATH = os.path.join(OUT, "settings.json")
+M.TUNE_CACHE = os.path.join(OUT, "tune.json")
+fixture = SimpleNamespace(payload=b"R" * (8 * M.UNIT), requests=[])
+digest = hashlib.md5(fixture.payload).hexdigest()
+NAME = f"dijun-ota_full-OS3.0.304.0.WODCNXM-user-16.0-{digest[:10]}.zip"
+URL = "https://bigota.d.miui.com/OS3.0.304.0.WODCNXM/" + NAME
+target = Path(OUT, NAME)
+state = Path(M.state_path(str(target)))
+lock = Path(str(target) + ".lock")
+patch("socket.create_connection", side_effect=AssertionError("禁止联网")).start()
+patch("socket.gethostbyname", side_effect=AssertionError("禁止联网")).start()
+patch.object(M, "http_connect", side_effect=lambda *a, **k: LocalConnection(fixture)).start()
+patch.object(M, "detect_disk", return_value=("ssd", "SSD")).start()
 
 
 class _NoConflictDlg(object):
@@ -97,6 +102,7 @@ def find_action(win, text):
 app = QApplication(["test"])
 w = G.MainWindow()
 w.outdir = OUT
+w.cfg.update(outdir=OUT, conns=1, limit_mbps=1.5)
 w.resize(1280, 860)
 w.setWindowFlag(Qt.Tool, True)
 w.move(-6000, -6000)
@@ -230,7 +236,7 @@ chk("A11d 日志保留逐项 PASS", _joined.count("PASS") > 20,
 a = find_action(w, "断点续传说明")
 if a:
     a.trigger(); pump(200)
-chk("A12 菜单-断点续传说明不崩", True)
+chk("A12 菜单-断点续传说明", a is not None and a.isEnabled())
 
 # ── A13 菜单: 关于 (exec 已在文件开头全局打桩, 这里直接断言) ──
 DLG["n"] = 0
@@ -242,7 +248,7 @@ if a:
     ok_about = DLG["n"] >= 1 and len(DLG["body"]) > 100
 chk("A13 菜单-关于弹窗 (含免责声明)", ok_about,
     "标题=%s 正文%d字" % (DLG["title"], len(DLG["body"])))
-chk("A13b 关于窗口未被卡住", True)   # 能走到这里就说明没阻塞
+
 
 # ── A14 菜单项清点 ──
 allacts = []
@@ -261,150 +267,105 @@ w.set_mirrors([{"tag": "cdnorg", "quality": "✓", "note": "", "enabled": True},
 pump()
 chk("A15 镜像徽章刷新 (5徽章+1提示)", w.badge_box.count() >= 6, "%d 控件" % w.badge_box.count())
 
-# ── A16 导出 CSV (直接写文件, 绕过文件对话框) ──
-if w.chart.ts:
-    csv = os.path.join(OUT, "speed.csv")
-    try:
-        tags = sorted(w.chart.per.keys())
-        with open(csv, "w", encoding="utf-8-sig") as f:
-            f.write("elapsed_sec,speed_MBps," + ",".join(t + "_MBps" for t in tags) + "\n")
-            for i, t in enumerate(w.chart.ts):
-                f.write("%.1f,%.2f\n" % (t, w.chart.tot[i]))
-        chk("A16 测速数据可导出 CSV", os.path.getsize(csv) > 100,
-            "%d 字节" % os.path.getsize(csv))
-    except Exception as e:
-        chk("A16 测速数据可导出 CSV", False, e)
-
-print()
-print("=" * 70)
-print("B 阶段: 真下载 + 暂停/继续/取消")
-print("=" * 70)
-
-import hashlib
-for f in (NAME, NAME + ".mirom.json", NAME + ".lock"):
-    p = os.path.join(OUT, f)
-    if os.path.exists(p):
-        os.remove(p)
-
+badges = w.findChildren(G.MirrorBadge)
+chk("A15b 仅按实测状态显示节点", sum("已选" in b.text() for b in badges) == 1 and
+    all("假206" not in b.text() for b in badges))
+w.chart.btn_freeze.click()
+old_text = w.chart.lab_live.text()
+for tick in range(240, 750):
+    w.chart.push(dict(elapsed=tick / 2, speed=42, lines={"test": 42}))
+chk("A15c 冻结显示仍记录采样", len(w.chart.ts) == 750 and w.chart.lab_live.text() == old_text)
+w.chart.btn_freeze.click()
+w.chart.seg.setCurrentItem("all")
+pump()
+chk("A15d 解冻立即刷新，全程保留最早采样", w.chart.lab_live.text().startswith("42.0")
+    and w.chart.curve_total.getData()[0][0] == 0)
+csv_path = Path(OUT, "speed.csv")
+with patch.object(G.QFileDialog, "getSaveFileName", return_value=(str(csv_path), "")):
+    w.btn_export.click()
+chk("A16 点击按钮导出曲线数据", csv_path.exists() and "总速度(MB/s)" in csv_path.read_text(encoding="utf-8-sig"))
+w._append_log("全部日志内容", None)
+w.seg_log.setCurrentItem("err")
+w.btn_copy_log.click()
+chk("A17 日志过滤后仍可复制全部", "全部日志内容" in app.clipboard().text())
+w.seg_log.setCurrentItem("all")
+with patch.object(G.QFileDialog, "getExistingDirectory", return_value=OUT) as choose:
+    w.btn_folder.click()
+    chk("A18 更改目录同步至设置", choose.call_count == 1 and G.load_settings()["outdir"] == OUT)
+with patch("PySide6.QtGui.QDesktopServices.openUrl", return_value=True) as opened:
+    w.activateWindow()
+    w.ed_url.setFocus()
+    pump()
+    QTest.keyClick(w.ed_url, Qt.Key_O, Qt.ControlModifier)
+    pump()
+    chk("A19 Ctrl+O 只打开一次目录", opened.call_count == 1, opened.call_count)
+    w.btn_open.click()
+    chk("A20 打开目录按钮", opened.call_count == 2)
+w.ed_md5.setText("xyz")
+w.btn_go.click()
+chk("A21 错误的 MD5 阻止下载", w.eng is None)
+w.ed_url.clear()
+chk("A22 切换链接清空 MD5", not w.ed_md5.text())
 w.ed_url.setText(URL)
-w.btn_go.click()
-pump(600)
-chk("B1 点开始下载后引擎启动", w.eng is not None and w.eng.is_alive())
-chk("B2 运行中开始按钮被禁用", not w.btn_go.isEnabled())
-chk("B3 运行中暂停/取消可用", w.btn_pause.isEnabled() and w.btn_cancel.isEnabled())
+w.ed_md5.setText(digest.upper())
+w.resize(920, 640)
+pump()
+chk("A23 小窗口可用", w.width() == 920 and w.height() == 640 and w.folder.width() > 45,
+    (w.width(), w.height(), w.folder.width()))
 
-# ── 等下载真正开始 ──
-#   ★ 不能只等 "pct >= 15"。探测节点 + 并发调优这两步合计要 40~60 秒,
-#     期间进度必然是 0%。CDN 慢的时候 120 秒都跑不完这段 ——
-#     于是 B4 之后的每一项都会连锁失败: 暂停无效(引擎还没下载器)、
-#     进度不推进、取消超时、续传拿到半个文件因此 MD5 不对……
-#     一次实测里这样误报了 9 项"产品故障", 全是环境问题。
-#     现在改成: 明确等【下载阶段】, 预算给足; 超时就如实报 SKIP,
-#     并说明是网络原因, 而不是伪装成 9 个失败。
-_stage_ok = False
-_t0 = time.time()
-while time.time() - _t0 < 300:
-    pump(300)
-    if "下载" in (w.lb_stage.text() or "") and w.bar.value() >= 15:
-        _stage_ok = True
-        break
-    if w.eng is None or not w.eng.is_alive():
-        break
 
-if not _stage_ok:
-    print("  SKIP  B 阶段: 300 秒内未进入下载阶段 (当前阶段=%s, 进度=%d%%)"
-          % (w.lb_stage.text(), w.bar.value()))
-    print("        这是网络/线路问题, 不是产品缺陷 —— 跳过 B4~B14。")
-    if w.eng is not None and w.eng.is_alive():
-        w.eng.cancel()
-    pump(8000)
+def until(condition, timeout=12):
+    end = time.monotonic() + timeout
+    while not condition() and time.monotonic() < end:
+        pump(50)
+    return condition()
 
-pct_a = w.bar.value()
-if _stage_ok:
-    w.btn_pause.click()
-pump(400)
-chk("B4 暂停: is_paused=True", (not _stage_ok) or w.eng.is_paused(),
-    "" if _stage_ok else "已跳过")
-chk("B5 暂停: 按钮文字变'继续'",
-    (not _stage_ok) or ("继续" in w.btn_pause.text()), w.btn_pause.text())
-pump(2500)
-pct_b = w.bar.value()
-# 暂停粒度: worker 在置位时可能正阻塞在一次 512KB 读里, 所以会有
-# nconn × 512KB ≈ 98MB (本文件约 4%) 的在途数据落盘后才真正停住。
-# 这是"尽快暂停"与"保住连接不被踢"之间的取舍, 属预期行为。
-chk("B6 暂停期间进度停滞 (允许在途数据溢出)", (not _stage_ok) or (pct_b - pct_a <= 6),
-    "%d%% -> %d%% (溢出 %d%%)" % (pct_a, pct_b, pct_b - pct_a))
 
-w.btn_pause.click(); pump(600)
-chk("B7 继续: is_paused=False", (not _stage_ok) or (not w.eng.is_paused()))
-chk("B8 继续: 按钮文字回'暂停'",
-    (not _stage_ok) or ("暂停" in w.btn_pause.text()), w.btn_pause.text())
-pump(1500)
-chk("B9 继续后进度推进", (not _stage_ok) or (w.bar.value() > pct_b),
-    "%d%% -> %d%%" % (pct_b, w.bar.value()))
-
-# 取消: cancel() 会主动 shutdown 在途 socket, 应秒级生效
+print("B 阶段：离线模拟 Range 响应，执行真实下载引擎")
+QTest.keyClick(w.ed_url, Qt.Key_F5)
+pump()
+chk("B1 F5 启动下载", w.eng and not w.btn_go.isEnabled() and not w.btn_settings.isEnabled())
+chk("B2 下载阶段可暂停", until(w.btn_pause.isEnabled), w.lb_stage.text())
+pump(1050)
+QTest.keyClick(w.ed_url, Qt.Key_F6)
+pump()
+chk("B3 F6 暂停，菜单按钮同步", w.eng and w.eng.is_paused() and
+    w.btn_pause.text() == w._commands["pause"].text() == "继续")
+w.btn_pause.click()
+pump()
+chk("B4 按钮继续", w.eng and not w.eng.is_paused() and w.btn_pause.text() == "暂停")
 w.btn_cancel.click()
-t0 = time.time()
-while (w.eng and w.eng.is_alive()) and time.time() - t0 < 30:
-    pump(300)
-shut = time.time() - t0
-chk("B10 取消后引擎停止", (not _stage_ok) or (not (w.eng and w.eng.is_alive())),
-    "耗时 %.1fs" % shut)
-chk("B10b 取消在 10 秒内生效", (not _stage_ok) or (shut < 10), "%.1fs" % shut)
-pump(500)
-chk("B11 取消后按钮回空闲",
-    (not _stage_ok) or (w.btn_go.isEnabled() and not w.btn_cancel.isEnabled()),
-    "go=%s cancel=%s" % (w.btn_go.isEnabled(), w.btn_cancel.isEnabled()))
-chk("B12 取消后保留断点文件",
-    (not _stage_ok) or os.path.exists(os.path.join(OUT, NAME + ".mirom.json")))
-
-# 断点续传: 再点一次开始下载, 应续传而不是重下
-#   注意: 引擎启动后要先"探测节点 + 单连接基准测速"约 40 秒才会走到 load_state,
-#   早先只等 1.5 秒就判定, 属于测试自身的时序错误。
-pct_c = w.bar.value()
+chk("B5 取消后等待收尾", not w.btn_cancel.isEnabled() and not w.btn_go.isEnabled())
+chk("B6 断点已保存，文件锁已释放", until(w.btn_go.isEnabled) and state.exists() and not lock.exists(),
+    w.lb_stage.text())
+w.cfg.update(limit_mbps=0)
 w.btn_go.click()
-t0 = time.time()
-hit = False
-while time.time() - t0 < 90 and not hit:
-    pump(400)
-    hit = any("发现断点" in x[0] for x in w._log_lines)
-chk("B13 续传: 检测到已有进度", (not _stage_ok) or hit,
-    [x[0] for x in w._log_lines if "断点" in x[0]][:2])
-
-t0 = time.time()
-while (w.eng and w.eng.is_alive()) and time.time() - t0 < 300:
-    pump(500)
-
-p = os.path.join(OUT, NAME)
-if os.path.exists(p):
-    h = hashlib.md5()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(8 << 20), b""):
-            h.update(b)
-    # 没进下载阶段时文件必然不完整, 这条不成立属于环境问题而非产品缺陷
-    if _stage_ok:
-        chk("B14 续传后文件 MD5 正确", h.hexdigest().startswith("028480154d"), h.hexdigest())
-    else:
-        print("  SKIP  B14 续传后文件 MD5 —— 未进入下载阶段, 文件本就不完整")
-else:
-    chk("B14 续传后文件存在", False)
-
-# ── B15 仅测速按钮 ──
-w2 = G.MainWindow(); w2.outdir = OUT
-w2.setWindowFlag(Qt.Tool, True); w2.move(-6000, -6000); w2.show(); pump(200)
-before_files = set(os.listdir(OUT))
-w2.ed_url.setText("https://bigota.d.miui.com/OS3.0.302.0.WMCTWXM/fuxi_tw_global_images_OS3.0.302.0.WMCTWXM_20260624.0000.00_16.0_tw_a786897ac4.tgz")
-w2.btn_probe.click(); pump(800)
-chk("B15 仅测速: 引擎启动", w2.eng is not None)
-chk("B16 仅测速: 开始/测速按钮均禁用", not w2.btn_go.isEnabled() and not w2.btn_probe.isEnabled())
-t0 = time.time()
-while (w2.eng and w2.eng.is_alive()) and time.time() - t0 < 200:
-    pump(500)
-after_files = set(os.listdir(OUT))
-newfiles = [f for f in (after_files - before_files) if not f.endswith((".json", ".lock", ".csv"))]
-chk("B17 仅测速不产生残留文件", len(newfiles) == 0, str(newfiles))
-w2.close(); pump(200)
+chk("B7 续传后逐字节相同", until(w.btn_go.isEnabled) and target.exists() and
+    target.read_bytes() == fixture.payload and not state.exists() and not lock.exists(), w.lb_stage.text())
+chk("B8 完整校验", w.lb_md5_state.text() == "完整 MD5 已校验", w.lb_md5_state.text())
+chk("B9 软件版本与 ROM 版本各自显示", w.lb_ver.text() == G.BYLINE and
+    "OS3" in w.lb_rom_ver.text(), w.lb_rom_ver.text())
+chk("B10 小窗口任务信息可见", w.info_card.isVisible() and w.width() == 920 and w.height() == 640,
+    (w.width(), w.height()))
+target.write_bytes(b"existing")
+n_req = len(fixture.requests)
+w.btn_go.click()
+chk("B11 只校验不能覆盖旧文件", until(w.btn_go.isEnabled) and target.read_bytes() == b"existing"
+    and len(fixture.requests) == n_req and w.lb_stage.text() == "校验失败", w.lb_stage.text())
+w.resize(1280, 860)
+w.btn_probe.click()
+chk("B12 仅测速不能暂停", not w.btn_pause.isEnabled() and not w._commands["pause"].isEnabled())
+chk("B13 测速没有伪造校验结果", until(w.btn_go.isEnabled) and
+    w.lb_md5_state.text() == "仅测速" and "不写入" in w.lb_path.text() and w.lb_stage.text() == "测速完成", w.lb_stage.text())
+chk("B14 测速不创建断点或下载文件", not state.exists() and not lock.exists()
+    and target.read_bytes() == b"existing")
+chk("B15 大窗口尺寸正常", w.width() == 1280 and w.height() == 860)
+if any(not ok for _, ok, _ in RESULTS):
+    print([x[0] for x in w._log_lines][-12:])
+w.close()
+pump(150)
+patch.stopall()
+temp.cleanup()
 
 print()
 print("=" * 70)
@@ -419,3 +380,4 @@ if nfail:
 print("结果: %s" % ("全部通过 ✅" if nfail == 0 else "有失败 ❌"))
 print("=" * 70)
 app.quit()
+sys.exit(int(bool(nfail)))

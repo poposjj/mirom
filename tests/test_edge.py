@@ -196,26 +196,7 @@ except Exception as e:
 # ═══════════════════════════════════════════════════════════════════
 sect("1b. 续传判据: 有断点就不许跑全文件 MD5")
 # ═══════════════════════════════════════════════════════════════════
-# 回归用例。这条判据踩过两次坑, 必须钉死:
-#   取消后的数据文件是【预分配】的 —— 尺寸和完整文件完全一样。所以
-#   "文件在 + 尺寸对" 根本区分不出"下好了"和"下了一半", 只有断点文件能区分。
-#   写错的后果有两个:
-#     ① 每次续传都白算一遍全文件 MD5 (2.4GB 要 4 秒, 7GB 要十几秒), 算完必然
-#        "不通过", 然后拿这个假结论去重下 —— 续传等于白做;
-#     ② 更糟: 在"不通过"分支里顺手把断点删了, 直接把用户的续传进度毁掉。
-try:
-    import inspect
-    src = inspect.getsource(M.run_flow)
-    i = src.find("has_state")
-    chk("run_flow 用断点文件存在性做判据", i > 0, "找到 has_state")
-    # "先校验" 那次调用必须被 not has_state 守住
-    seg = src[max(0, i - 400):i + 700]
-    chk("无断点才做整份 MD5 预校验",
-        "not has_state" in seg and "verify_md5" in seg, "")
-    chk("有断点时不再无条件删除断点文件",
-        "已丢弃失效断点" not in src, "")
-except Exception as e:
-    chk("续传判据检查", False, "%s: %s" % (type(e).__name__, e))
+# 完整流程（包括预分配和校验）见 test_download.py。
 
 # 行为验证: 断点文件存在时, load_state 必须恢复出进度 (而不是被当成"从头开始")
 out9 = os.path.join(TMP, "resume.bin")
@@ -445,9 +426,8 @@ lock_target = os.path.join(TMP, "locktest.bin")
 try:
     lk1, err1 = M.acquire_lock(lock_target)
     chk("首次加锁成功", bool(lk1) and not err1, lk1 or err1)
-    # 同 PID 再拿一次 -> 必须可重入 (否则同一次 GUI 会话里第二次下载会被自己挡掉)
     lk2, err2 = M.acquire_lock(lock_target)
-    chk("同 PID 可重入", err2 is None, err2 or "ok")
+    chk("同一进程的其他任务不能并发写入", not lk2 and bool(err2), err2)
     if lk1:
         M.release_lock(lk1)
     chk("释放后锁文件被清掉", not os.path.exists(lk1), lk1)
@@ -592,7 +572,7 @@ sect("11. 镜像展开")
 info = M.parse_url(URL)
 try:
     ms = M.expand_mirrors(info, [], False)
-    chk("默认展开跳过挂死节点", len(ms) == 3, "%d 个: %s" % (len(ms), [m["tag"] for m in ms]))
+    chk("默认保留来源且不固定跳过原始节点", len(ms) == 4 and ms[0]["tag"] == "bigota", "%d 个: %s" % (len(ms), [m["tag"] for m in ms]))
     chk("跳过的节点带 note 说明",
         all("note" not in m or m["note"] for m in ms), "")
 except Exception as e:
@@ -658,15 +638,7 @@ _fn = "miui_DAVINCI_20.5.6_028480154d_10.0.zip"
 chk("原文件名能提出 MD5", M.embedded_hash(_fn) == "028480154d", "")
 chk("副本名提不出 MD5 (所以必须用原名)",
     M.embedded_hash("miui_DAVINCI_20.5.6_028480154d_10.0 (1).zip") is None, "")
-# run_flow 里必须对 info["file"] 取 hash, 不能对 out 取
-try:
-    import inspect as _ins
-    _src = _ins.getsource(M.run_flow)
-    chk("run_flow 用 info['file'] 提取 MD5 (不是改名后的 out)",
-        'embedded_hash(info["file"])' in _src, "")
-    chk("run_flow 支持 --save-as", "save_as" in _src, "")
-except Exception as e:
-    chk("run_flow MD5 来源检查", False, "%s: %s" % (type(e).__name__, e))
+# 实际副本文件和校验结果由 test_download.py 验证。
 
 # ③ 磁盘探测缓存
 try:
@@ -778,9 +750,9 @@ for enc in ("cp1252", "ascii", "cp437", "latin-1"):
 _root = os.path.dirname(_here)
 _tools = [
     ("tools/build.py", ["--help"]),
-    ("tools/make_logo.py", None),          # 直接跑, 会重新生成图标
+    ("tools/make_logo.py", ["--help"]),
     ("tools/publish_github.py", ["--dry-run"]),
-    ("tools/release_github.py", ["--no-upload"]),
+    ("tools/release_github.py", ["--help"]),
 ]
 for rel, argv in _tools:
     p = os.path.join(_root, rel.replace("/", os.sep))
@@ -789,14 +761,14 @@ for rel, argv in _tools:
         continue
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "cp1252"     # 模拟英文版 Windows
-    env.setdefault("GH_TOKEN", "dummy-not-used")
+    env.pop("GH_TOKEN", None)
     args = [sys.executable, "-u", p] + (argv or [])
     try:
         r = subprocess.run(args, capture_output=True, timeout=300, env=env,
                            cwd=_root)
         out = (r.stdout or b"") + (r.stderr or b"")
         bad = b"UnicodeEncodeError" in out or b"charmap" in out
-        chk("cp1252 下 %s 不因编码崩" % rel, not bad,
+        chk("cp1252 下 %s 正常退出" % rel, r.returncode == 0 and not bad,
             "exit=%s%s" % (r.returncode, " (有编码异常)" if bad else ""))
     except subprocess.TimeoutExpired:
         chk("cp1252 下 %s 不因编码崩" % rel, False, "超时")
@@ -866,7 +838,6 @@ sect("14. 自检的报告质量")
 # 因为那几项根本没进统计。丢的是"没跑", 报的却是"通过"。
 def _run_selftest_capture(mutate_file=None):
     """在内存里跑一次自检, 返回 (rc, 输出文本, 结构化结果)。"""
-    import io
     import contextlib
     if mutate_file is not None:
         _orig = M.__file__

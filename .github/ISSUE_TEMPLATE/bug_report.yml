@@ -71,6 +71,8 @@ body:
       label: 软件版本
       description: 「帮助 → 关于」里能看到
       options:
+        - 2.0.0
+        - 1.1.0
         - 1.0.0
         - 其他（请在下面补充）
     validations:

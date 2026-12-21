@@ -1,40 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-mirom.py — 小米 ROM 官方下载加速器 (单文件 / 零依赖 / 纯标准库)
-
-════════════════════════════════════════════════════════════════════════
- 为什么小米官网下载慢? —— 实测结论
-════════════════════════════════════════════════════════════════════════
-  1. 慢的根因不是总带宽限制, 而是【单连接限速】
-     cdnorg / bn.d 每连接仅 ~1.0 MB/s, 单线程下 6.9GB 要下 2 小时。
-     实测: 1 连接 1.11 MB/s  →  192 连接 109 MB/s   (98 倍)
-
-  2. bigota.d.miui.com 的 403 不是封禁, 是【Referer 防盗链】
-     不带 Referer → 403 ; 带任意 Referer → 206 正常
-     (注意: 伪造 UA / X-Forwarded-For 都无效, 只有 Referer 有效)
-
-  3. 各节点质量差异巨大, 必须实测选线, 不能凭直觉
-     阿里云新加坡节点单连接最快(6.5MB/s)但【抖动 CV 48-61%】,
-     速度在 10↔189 MB/s 之间反复崩塌, 实际体验极差。
-
-  4. 并发有拐点, 超过就只增抖动不提速
-     192 连接 = 109 MB/s / CV 8%   ← 拐点
-     256 连接 =  96 MB/s / CV 31%  ← 白费力气还更抖
-
-  5. 文件名内嵌 MD5 前 10 位, 可自动校验完整性
-     marble_images_..._cn_20c17bd222.tgz  →  真实 MD5 = 20c17bd222a023e5...
-════════════════════════════════════════════════════════════════════════
+"""mirom — 小米 ROM 下载器，命令行只依赖 Python 标准库。
 
 用法:
-  python mirom.py <任意一个CDN链接>
-  python mirom.py <URL> -o D:\\roms            # 指定输出目录
-  python mirom.py <URL> --probe               # 只测速, 不下载
-  python mirom.py <URL> --conns 192           # 手动指定并发
-  python mirom.py <URL> --single              # 只走最快单线(最稳)
-  python mirom.py <URL> --multi               # 多线聚合(最快)
+  python mirom.py <ROM直链> -o downloads
+  python mirom.py <ROM直链> --probe
+  python mirom.py <ROM直链> --conns 8 --limit 2
 """
-import argparse, atexit, hashlib, http.client, json, os, re, socket, ssl
+import argparse, hashlib, http.client, json, os, re, socket, ssl
+from contextlib import contextmanager
+from urllib.parse import urlsplit, quote
+from types import SimpleNamespace
 import statistics, subprocess, sys, threading, time
 from collections import deque
 
@@ -42,50 +18,53 @@ from collections import deque
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
-# 小米 ROM 已知 CDN 节点。referer=None 表示无需防盗链头。
-# quality 来自 24 文件 × 9 区域 的抽样实测 (见 xfu_analyze.py):
-#   ✓  可用稳定   △ 快但抖   ⚠ 差   ✗ 挂死
+# 公共镜像只是候选。每个任务以实际 Range 响应和吞吐为准。
 CDN_HOSTS = [
-    ("cdnorg",  "cdnorg.d.miui.com",                                            None,
-     "✓",  "零连接错误, 唯一干净稳定的节点 (192并发可达 109 MB/s, CV 8%)"),
-    ("aliyun",  "bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com", None,
-     "△",  "单点吞吐最高但爆发式抖动 (CV 100%), 需高并发抹平"),
-    ("bn",      "bn.d.miui.com",                                                None,
-     "⚠",  "连接大面积失败 (12并发中9~11条断), 实测 0.4~8.5 MB/s"),
-    ("bigota",  "bigota.d.miui.com",                                            "https://www.miui.com/",
-     "✗",  "假206挂死: 返回206+完整Content-Length, 但每连接仅传~256KB即永久停滞"),
-    ("hugeota", "hugeota.d.miui.com",                                           "https://www.miui.com/",
-     "✗",  "同 bigota 挂死特征"),
+    ("cdnorg", "cdnorg.d.miui.com", None, "✓", "公共镜像"),
+    ("aliyun", "bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com", None, "△", "公共镜像"),
+    ("bn", "bn.d.miui.com", None, "△", "公共镜像"),
+    ("bigota", "bigota.d.miui.com", None, "△", "原始下载节点"),
+    ("hugeota", "hugeota.d.miui.com", None, "△", "备用下载节点"),
 ]
-# 说明: bigota 另有一层 Referer 防盗链 (无 Referer → 403);
-#       但补上 Referer 后依然挂死, 所以 Referer 不是解药。
-
-
 MB = 1024 * 1024
 UNIT = 1 * MB          # 最小调度单元 / 断点续传粒度
 SEED = 16 * MB         # 初始分片大小
 READ = 512 * 1024      # socket 单次读取
 TUNE_CACHE = os.path.join(os.path.expanduser("~"), ".mirom_tune.json")
-VERSION = "1.1.0"
+VERSION = "2.0.0"
 AUTHOR = "poposjj"
 BYLINE = "by %s" % AUTHOR
-PROXY = None           # (host, port) 或 None; 由 --proxy / 环境变量设置
-CURRENT_LOCK = None    # 当前持有的单实例锁路径, 供引擎结束时主动释放
 
+# 保留旧版导入接口。任务不写进程级默认值。
+PROXY = CURRENT_LOCK = None
 CTX = ssl.create_default_context()
-# ⚠ 这里原来写死了 check_hostname=False + CERT_NONE (完全关闭证书校验),
-#   属于自己给自己开的中间人后门。实测 4 个官方 CDN 的证书都是有效的
-#   (CN=*.d.miui.com / ap-southeast-1.oss.aliyuncs.com), 严格校验完全可用,
-#   当初关掉纯属多余。现在默认严格校验, 需要时显式加 --insecure 才降级。
-#   注意: ssl 模块不允许对 check_hostname=True 的 context 直接设 CERT_NONE,
-#   所以 --insecure 时必须先关 hostname 再关 verify。
-def set_insecure(flag=True):
-    global CTX
-    CTX = ssl.create_default_context()
-    if flag:
-        CTX.check_hostname = False
-        CTX.verify_mode = ssl.CERT_NONE
+_local = threading.local()
 
+
+@contextmanager
+def _bind(task):
+    previous = getattr(_local, "task", None)
+    _local.task = task
+    try:
+        yield
+    finally:
+        _local.task = previous
+
+
+def _thread(target, args=(), name=None):
+    """显式传递所属任务，避免同时下载时回调、代理或取消信号串到别的任务。"""
+    task = getattr(_local, "task", None)
+
+    def work():
+        with _bind(task):
+            target(*args)
+
+    return threading.Thread(target=work, daemon=True, name=name)
+
+
+def _hooks():
+    task = getattr(_local, "task", None)
+    return task.hooks if task else HOOKS
 # ══════════════════════════ 跨平台适配层 ══════════════════════════
 # 目标: Windows / Linux / macOS 均可直接运行, 且不区分盘型 (SSD/HDD/网络盘/可移动)
 IS_WIN = (os.name == "nt")
@@ -283,7 +262,7 @@ def cancelled():
       这段窗口里点"取消"完全无效 —— 界面打印"已请求取消…"骗用户, 引擎却一路
       把探测(21s)+基准测速(22s)+爬坡全跑完才停下。
     """
-    fn = HOOKS.get("cancelled")
+    fn = _hooks().get("cancelled")
     if fn is None:
         return False
     try:
@@ -293,7 +272,7 @@ def cancelled():
 
 
 def emit(key, *args):
-    fn = HOOKS.get(key)
+    fn = _hooks().get(key)
     if fn is not None:
         try:
             fn(*args)
@@ -302,7 +281,7 @@ def emit(key, *args):
 
 
 def log(m):
-    if HOOKS["log"] is not None:
+    if _hooks()["log"] is not None:
         emit("log", "[%s] %s" % (time.strftime("%H:%M:%S"), m))
         return
     _safe_write("[%s] %s\n" % (time.strftime("%H:%M:%S"), m))
@@ -381,7 +360,6 @@ def _disk_type_posix(path):
     macOS: diskutil info -plist (SolidState)
     """
     try:
-        import subprocess
         rp = os.path.realpath(os.path.abspath(path))
         if sys.platform.startswith("linux"):
             out = _run_hidden(["df", "--output=source", rp], timeout=15)
@@ -607,57 +585,41 @@ def _pid_alive(pid):
 
 
 def acquire_lock(out):
-    """
-    抢占式单实例锁 —— 防止两个实例同时写同一个输出文件。
-    这是给 GUI/EXE 准备的必需品: 用户双击两次图标就必然触发,
-    两个进程各写各的分片, 最终文件必然损坏 (而且 MD5 才拦得住)。
-
-    返回 (lock_path, err)。err 非空 → 应中止; lock_path 为 "" → 无法加锁但继续。
-    用 O_CREAT|O_EXCL 原子创建, 内容是持有者 PID; PID 已死则视为陈旧锁并接管。
-    """
-    lp = out + ".lock"
+    """每个任务独占一个文件。写入前发现锁状态不明时保守退出。"""
+    path = out + ".lock"
     for _ in range(2):
         try:
-            fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            try:
-                os.write(fd, str(os.getpid()).encode("ascii"))
-            finally:
-                os.close(fd)
-            return lp, None
+            with open(path, "x", encoding="ascii") as f:
+                f.write(str(os.getpid()))
+            return path, None
         except FileExistsError:
-            holder = ""
             try:
-                with open(lp, "r", encoding="utf-8", errors="replace") as f:
-                    holder = f.read().strip()
-            except Exception:
-                pass
-            if holder and _pid_alive(holder):
-                # ★ 锁是可重入的: 持有者就是本进程自己 -> 说明是同一个 GUI
-                #   里连续启动第二次下载 (第一次已取消或已完成)。旧实现会把它
-                #   误判成"另一个实例在跑"而直接放弃执行 —— 实测导致第二次点
-                #   「开始下载」毫无反应, 续传功能在 GUI 下完全失效。
-                if holder == str(os.getpid()):
-                    return "", None
-                return None, "另一个实例 (PID %s) 正在处理同一个文件" % holder
-            log(c("发现陈旧锁文件 (持有进程 %s 已不存在), 接管" % (holder or "?"), C_WARN))
-            try:
-                os.remove(lp)
-            except Exception:
-                return "", None
-        except Exception:
-            return "", None      # 目录只读等情况下不阻塞下载
-    return "", None
+                with open(path, encoding="ascii") as f:
+                    owner = f.read().strip()
+                if not owner.isdecimal() or _pid_alive(owner):
+                    return None, "目标文件正被使用或锁状态不明 (%s)" % path
+                os.remove(path)
+            except FileNotFoundError:
+                continue
+            except (OSError, UnicodeError) as exc:
+                return None, str(exc)
+        except OSError as exc:
+            return None, str(exc)
+    return None, "无法取得下载锁"
 
 
-def release_lock(lp):
-    if not lp:
+def release_lock(path):
+    if not path:
         return
     try:
-        os.remove(lp)
-    except Exception:
+        with open(path, encoding="ascii") as f:
+            holder = f.read().strip()
+        if holder == str(os.getpid()):
+            os.remove(path)
+    except FileNotFoundError:
         pass
-
-
+    except (OSError, UnicodeError) as exc:
+        log(c("⚠ 释放文件锁失败 %s" % exc, C_WARN))
 class RateLimiter:
     """
     全局令牌桶限速 (--limit MB/s)。0 表示不限速。
@@ -673,22 +635,29 @@ class RateLimiter:
         self.last = time.monotonic()
         self.slept = 0.0
 
-    def consume(self, n):
+    def consume(self, n, stop=None):
         if self.rate <= 0:
-            return
-        while True:
+            return True
+        # 单次读取可能大于一秒配额，分批扣减。等待期间不持有互斥锁。
+        while n > 0:
+            if stop is not None and stop.is_set():
+                return False
             with self.lock:
                 now = time.monotonic()
                 self.allowance = min(self.rate, self.allowance + (now - self.last) * self.rate)
                 self.last = now
-                if self.allowance >= n:
-                    self.allowance -= n
-                    return
-                need = (n - self.allowance) / self.rate
-            dt = min(need, 0.25)
-            time.sleep(dt)
+                amount = min(n, self.rate)
+                if self.allowance + 1e-6 >= amount:
+                    self.allowance = max(0.0, self.allowance - amount)
+                    n -= amount
+                    continue
+                dt = min((amount - self.allowance) / self.rate, 0.25)
+            if stop is None:
+                time.sleep(dt)
+            elif stop.wait(dt):
+                return False
             self.slept += dt
-
+        return True
 
 def parse_proxy(spec):
     """把 http://host:port / host:port 解析成 (host, port); 空或不受支持的协议返回 None。"""
@@ -794,43 +763,40 @@ def safe_name(name):
 
 
 def parse_url(url):
-    """拆出 version 目录 + 文件名, 并识别来源节点"""
-    u = url.strip()
-    if u.startswith("http://"):
-        u = "https://" + u[7:]
-    if not u.startswith("https://"):
-        u = "https://" + u
-    rest = u[8:]
-    host, _, path = rest.partition("/")
-    path = "/" + path
-    # ★ 请求路径【保留】查询串 —— 有些链接带 token, 服务端要它才放行。
-    #   但本地文件名必须去掉 ?query 和 #fragment (见 safe_name 的注释)。
-    path_only = path.split("#", 1)[0].split("?", 1)[0]
-    m = ROM_RE.match(path_only)
-    if not m:
-        raise ValueError("无法解析路径: %s\n期望形如 /V14.0.27.0.TMRCNXM/xxx_images_....tgz"
-                         % path_only)
-    src = next((t for t, h, _, _, _ in CDN_HOSTS if h == host.split(":")[0]), "unknown")
-    fname = safe_name(m.group("file"))
-    if not fname:
-        raise ValueError("文件名非法, 无法作为本地文件保存: %r" % m.group("file"))
-    return {"host": host.split(":")[0], "version": m.group("ver"),
-            "file": fname, "path": path, "source": src}
+    """接受 ROM 文件直链。页面地址与分享链接不能当作分片下载地址。"""
+    raw = url.strip()
+    parsed = urlsplit(raw if "://" in raw else "https://" + raw)
+    host = parsed.hostname
+    if not host or parsed.scheme not in ("http", "https") or parsed.username is not None:
+        raise ValueError("请提供小米 ROM 的 HTTP(S) 文件直链")
+    match = ROM_RE.fullmatch(parsed.path)
+    if not match or not re.search(r"\.(?:zip|tgz|tar\.gz)$", parsed.path, re.I):
+        raise ValueError("请复制下载按钮的文件直链（.zip、.tgz 或 .tar.gz），不要粘贴网页地址")
+    filename = safe_name(match.group("file"))
+    path = quote(parsed.path, safe="/%:@!$&'()*+,;=-._~")
+    if parsed.query:
+        path += "?" + quote(parsed.query, safe="/%:@!$&'()*+,;=-._~?")
+    source = next((t for t, h, *_ in CDN_HOSTS if h == host), "unknown")
+    return {"host": host, "version": match.group("ver"), "file": filename,
+            "path": path, "source": source}
 
 
 def expand_mirrors(info, extra_hosts=(), include_dead=False):
-    """由任一节点 URL 展开出全部镜像"""
+    # 带查询参数的直链限定在原始服务器，不跨主机复制参数。
+    signed = "?" in info["path"]
     out = []
     for tag, host, ref, quality, note in CDN_HOSTS:
-        if quality == "✗" and not include_dead:
+        if signed and host != info["host"]:
             continue
-        out.append({"tag": tag, "host": host, "path": info["path"], "referer": ref,
-                    "quality": quality, "note": note})
-    for h in extra_hosts:
-        out.append({"tag": "custom", "host": h, "path": info["path"],
-                    "referer": "https://www.miui.com/", "quality": "?", "note": "自定义"})
-    return out
-
+        if tag in ("bigota", "hugeota") and not include_dead and host != info["host"]:
+            continue
+        out.append(dict(tag=tag, host=host, path=info["path"], referer=ref,
+                        quality=quality, note=note))
+    for i, host in enumerate(extra_hosts):
+        if (not signed or host == info["host"]) and all(m["host"] != host for m in out):
+            out.append(dict(tag="custom%d" % (i + 1), host=host, path=info["path"],
+                            referer=None, quality="?", note="自定义"))
+    return sorted(out, key=lambda m: m["host"] != info["host"])
 
 # ─────────────────────────── HTTP 层 ───────────────────────────
 def _headers(mirror, rng=None):
@@ -842,14 +808,14 @@ def _headers(mirror, rng=None):
     return h
 
 
-def http_connect(mirror, timeout=25, rcvbuf=8 * MB):
-    # 代理支持: HTTPS 走 CONNECT 隧道。用 set_tunnel 是标准做法 ——
-    # 必须先连到代理端口, 再让 http.client 自己发 CONNECT。
-    if PROXY:
-        conn = http.client.HTTPSConnection(PROXY[0], PROXY[1], timeout=timeout, context=CTX)
+def http_connect(mirror, timeout=25, rcvbuf=2 * MB):
+    task = getattr(_local, "task", None)
+    proxy, ctx = (task.proxy, task.context) if task else (PROXY, CTX)
+    if proxy:
+        conn = http.client.HTTPSConnection(*proxy, timeout=timeout, context=ctx)
         conn.set_tunnel(mirror["host"], 443)
     else:
-        conn = http.client.HTTPSConnection(mirror["host"], 443, timeout=timeout, context=CTX)
+        conn = http.client.HTTPSConnection(mirror["host"], 443, timeout=timeout, context=ctx)
     conn.connect()
     try:
         conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -859,108 +825,86 @@ def http_connect(mirror, timeout=25, rcvbuf=8 * MB):
     return conn
 
 
-def stall_check(mirror, want=4 * MB, deadline=8.0):
-    """
-    劣质节点检测 —— 这是本项目最重要的发现之一。
+class RangeError(IOError):
+    """服务器返回的数据不适用于本次分片，不能继续写入。"""
 
-    事实澄清 (实测抓包, 原先把现象描述错了):
-      bigota / hugeota 返回 206 + 完整的 Content-Length, 看起来完全正常, 但它们
-      【不是"挂死"】, 而是被限速到约 16 KB/s —— 每秒精确吐一个 16KB 包, 一直吐:
 
-          0.00s +16384 累计 16KB     4.00s +16384 累计 96KB
-          1.00s +16384 累计 32KB     8.00s +16384 累计 176KB
-          2.00s +16384 累计 48KB    12.00s +16384 累计 256KB
+def _validate_range(resp, start, end, expected_size=None):
+    if resp.status != 206:
+        raise RangeError("HTTP %d，未收到请求的分段数据" % resp.status)
+    match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", (resp.getheader("Content-Range") or "").strip(), re.I)
+    if not match:
+        raise RangeError("缺少有效的 Content-Range")
+    first, last, total = map(int, match.groups())
+    if (first != start or last != end or last >= total or first > last
+            or (expected_size is not None and total != expected_size)):
+        raise RangeError("Content-Range 与请求区间或文件大小不符")
+    length = resp.getheader("Content-Length")
+    if length is not None and (not length.isdigit() or int(length) != end - start + 1):
+        raise RangeError("Content-Length 与分片大小不符")
+    if (resp.getheader("Content-Encoding") or "identity").lower() != "identity":
+        raise RangeError("响应使用了不支持的内容编码")
+    return total
 
-      这个区别很关键, 因为它决定了正确的读法:
-        · 数据【一直在到达】→ socket 超时永远不会触发, 靠 settimeout 拦不住;
-        · 旧的 resp.read(256*1024) 会一直阻塞到攒够 262144 字节 = 约 12 秒,
-          于是 deadline=8.0 形同虚设 (只在两次 read 之间检查), 实测每次都超时到 12s。
-      正确做法: 小块读 + 每次按【剩余预算】设超时, deadline 才真正说了算。
 
-    返回 (实际收到字节, 是否劣质, 实际耗时秒)
-    """
+def stall_check(mirror, want=MB, deadline=5.0):
+    """仅采样一小段。慢节点降级为候选，不以固定带宽淘汰慢网络。"""
+    start = time.monotonic()
     got = 0
-    t0 = time.time()
+    conn = http_connect(mirror, timeout=deadline)
     try:
-        conn = http_connect(mirror, timeout=10)
         conn.request("GET", mirror["path"], headers=_headers(mirror, (0, want - 1)))
         resp = conn.getresponse()
-        if resp.status != 206:
-            return got, False, 0.0
-        while got < want:
-            left = deadline - (time.time() - t0)
+        _validate_range(resp, 0, want - 1, mirror.get("size"))
+        while got < want and not cancelled():
+            left = deadline - (time.monotonic() - start)
             if left <= 0:
                 break
-            # 取消/中断时立刻收手 (用户在探测阶段点取消)
-            if cancelled():
-                break
-            # 每次读的超时 = min(2 秒, 剩余预算) —— 这样 deadline 是硬上界,
-            # 不会像旧代码那样被一次巨长 read 顶到 12 秒去。
+            if conn.sock is not None:
+                conn.sock.settimeout(max(0.1, min(2, left)))
             try:
-                conn.sock.settimeout(max(0.5, min(2.0, left)))
-            except Exception:
-                pass
-            b = resp.read(min(32 * 1024, want - got))
-            if not b:
+                block = resp.read1(min(32768, want - got))
+            except socket.timeout:
                 break
-            got += len(b)
+            if not block:
+                break
+            got += len(block)
+    finally:
         conn.close()
-    except Exception:
-        pass
-    return got, (got < 1 * MB), time.time() - t0
+    elapsed = time.monotonic() - start
+    return got, got == 0, elapsed
 
 
 def probe(mirror):
-    """单线可达性 / 大小 / Range 支持 / 限速特征 / 挂死检测"""
     r = {"tag": mirror["tag"], "host": mirror["host"], "ok": False}
     try:
-        t0 = time.time()
-        socket.gethostbyname(mirror["host"])
-        r["dns_ms"] = int((time.time() - t0) * 1000)
-        t0 = time.time()
-        s = socket.create_connection((mirror["host"], 443), timeout=8)
-        r["tcp_ms"] = int((time.time() - t0) * 1000)
-        s.close()
-    except Exception as e:
-        r["err"] = "DNS/TCP 失败: %s" % e
-        return r
-    try:
-        conn = http_connect(mirror, timeout=15)
-        t0 = time.time()
-        conn.request("GET", mirror["path"], headers=_headers(mirror, (0, 1)))
-        resp = conn.getresponse()
-        resp.read()
-        r["ttfb_ms"] = int((time.time() - t0) * 1000)
-        r["status"] = resp.status
-        r["server"] = resp.getheader("Server") or ""
-        cr = resp.getheader("Content-Range")
-        if resp.status == 206 and cr:
-            r["size"] = int(cr.split("/")[-1])
+        # 直接使用实际传输通道，代理模式不再要求能直连目标。
+        t0 = time.monotonic()
+        conn = http_connect(mirror, timeout=10)
+        try:
+            r["connect_ms"] = round((time.monotonic() - t0) * 1000)
+            t0 = time.monotonic()
+            conn.request("GET", mirror["path"], headers=_headers(mirror, (0, 1)))
+            resp = conn.getresponse()
+            r["ttfb_ms"] = round((time.monotonic() - t0) * 1000)
+            r["status"] = resp.status
+            r["server"] = resp.getheader("Server") or ""
+            r["size"] = _validate_range(resp, 0, 1)
+            if len(resp.read(2)) != 2:
+                raise RangeError("探测响应不完整")
             r["range"] = True
-            r["ok"] = True
-        elif resp.status == 403:
-            r["err"] = "403 防盗链" + ("" if mirror.get("referer") else " (缺 Referer)")
+        finally:
+            conn.close()
+        mirror["size"] = r["size"]
+        got, stalled, elapsed = stall_check(mirror, min(MB, r["size"]))
+        r.update(stall_got=got, stall_sec=elapsed, stall_rate=got / max(elapsed, 0.001))
+        if stalled:
+            r["err"] = "采样期间没有收到数据"
         else:
-            r["err"] = "HTTP %d" % resp.status
-        conn.close()
-    except Exception as e:
-        r["err"] = "%s: %s" % (type(e).__name__, e)
-    # 二次确认: 真拉一段, 识别"假 206 涓流"节点
-    if r["ok"]:
-        got, dead, el = stall_check(mirror)
-        r["stall_got"] = got
-        r["stall_sec"] = el
-        r["stall_rate"] = (got / el) if el > 0 else 0.0
-        if dead:
-            r["ok"] = False
-            # 报【实测速率】而不是写死的"8秒" —— 旧文案说"挂死", 但真实情况是
-            # 被限速到 ~16 KB/s (数据一直在来, 只是慢得没用), 说成挂死会误导排查。
-            r["err"] = ("限速 %.0f KB/s (%.0f 秒只收到 %.0f KB, 无法使用)"
-                        % (r["stall_rate"] / 1024, el, got / 1024))
-            r["note"] = ("返回206+完整Content-Length, 但每连接仅约16KB/s —— "
-                         "不是连接挂死, 是被限速到不可用")
+            r["ok"] = True
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        r["err"] = str(exc)
     return r
-
 
 # ─────────────────────────── 测速 ───────────────────────────
 class Counter:
@@ -979,73 +923,87 @@ class _Donate(Exception):
 
 
 def _feeder(mirror, start, length, ctr, stop, errs):
+    conn = None
     try:
-        conn = http_connect(mirror)
-        conn.request("GET", mirror["path"], headers=_headers(mirror, (start, start + length - 1)))
-        resp = conn.getresponse()
-        if resp.status != 206:
-            with ctr.lock:
-                errs.append(resp.status)
+        if stop.is_set() or cancelled():
             return
-        while not stop.is_set():
-            b = resp.read(READ)
+        conn = http_connect(mirror, timeout=5)
+        if stop.is_set() or cancelled():
+            return
+        end = start + length - 1
+        conn.request("GET", mirror["path"], headers=_headers(mirror, (start, end)))
+        resp = conn.getresponse()
+        _validate_range(resp, start, end, mirror.get("size"))
+        while not stop.is_set() and not cancelled():
+            b = resp.read1(READ)
             if not b:
                 break
             ctr.add(len(b))
-        conn.close()
-    except Exception as e:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         with ctr.lock:
-            errs.append(str(e)[:40])
+            errs.append(str(exc)[:80])
+    finally:
+        if conn is not None:
+            conn.close()
 
 
-def speed_test(mirror, nconn, size, dur=14.0, warm=5.0):
-    """固定并发跑 dur 秒, 返回稳态吞吐与抖动"""
+def speed_test(mirror, nconn, size, dur=14.0, warm=5.0, byte_limit=4 * MB):
+    """按总采样字节数切分 Range，避免快速线路在测速时把整个 ROM 读完。"""
+    nconn = min(nconn, byte_limit, size)
+    if nconn < 1:
+        return None
     ctr, stop, errs = Counter(), threading.Event(), []
-    seg = size // nconn
-    ths = [threading.Thread(target=_feeder,
-                            args=(mirror, i * seg, seg, ctr, stop, errs), daemon=True)
-           for i in range(nconn)]
+    span = size // nconn
+    length = min(span, byte_limit // nconn)
+    ths = [_thread(_feeder, (mirror, i * span, length, ctr, stop, errs)) for i in range(nconn)]
     t0 = time.monotonic()
-    for t in ths:
-        t.start()
     samples, ln, lt = [], 0, t0
-    while time.monotonic() - t0 < dur:
-        time.sleep(0.25)
-        now = time.monotonic()
-        if now - lt >= 0.5:
-            samples.append((ctr.n - ln) / (now - lt))
-            ln, lt = ctr.n, now
-    stop.set()
-    for t in ths:
-        t.join(timeout=3)
+    try:
+        for t in ths:
+            if cancelled():
+                return None
+            t.start()
+        while time.monotonic() - t0 < dur and not cancelled():
+            if not any(t.is_alive() for t in ths):
+                break
+            time.sleep(0.05)
+            now = time.monotonic()
+            if now - lt >= 0.5:
+                samples.append((ctr.n - ln) / (now - lt))
+                ln, lt = ctr.n, now
+    finally:
+        stop.set()
+        elapsed = max(0.001, time.monotonic() - t0)
+        for t in ths:
+            if t.ident is not None:
+                t.join()
+    if not ctr.n or cancelled():
+        return None
     k = int(warm / 0.5)
     st = samples[k:] if len(samples) > k + 2 else samples
     if not st:
-        return None
+        st = [ctr.n / elapsed]
     m = statistics.mean(st)
     return {"MBps": m / MB, "min": min(st) / MB, "max": max(st) / MB,
             "cv": (statistics.pstdev(st) / m * 100) if m > 0 else 999,
-            "errors": len(errs),
+            "errors": len(errs), "bytes": ctr.n,
             "samples": [round(s / MB, 1) for s in samples]}
 
 
-def autotune(mirror, size, levels, budget):
-    """并发爬坡找拐点: 吞吐不再显著提升即停止"""
+def autotune(mirror, size, levels, budget, byte_budget=256 * MB):
+    """并发爬坡同时受时间和流量约束。"""
     best, out = None, []
     t0 = time.monotonic()
     for lv in levels:
-        # 单个节点的爬坡最多 4 档 × ~17 秒 ≈ 68 秒, 只在节点之间查一次太粗。
-        if cancelled():
+        remaining = budget - (time.monotonic() - t0)
+        if cancelled() or remaining < 8 or byte_budget < MB:
             break
-        # ⚠ 必须用【真实墙钟时间】记账。早先用 "spent += 14.0" 记名义时长,
-        #   但建 64~192 条连接 + TLS 握手本身就要 3~6 秒, 实际每档 16~20 秒,
-        #   于是 120 秒的预算跑出了 194 秒。
-        spent = time.monotonic() - t0
-        if spent + 8 > budget:
+        duration = min(6.0 if lv <= 32 else 10.0, remaining)
+        limit = min(byte_budget, max(8 * MB, min(64 * MB, lv * MB)))
+        r = speed_test(mirror, lv, size, dur=duration, warm=duration / 3, byte_limit=limit)
+        if not r or cancelled():
             break
-        r = speed_test(mirror, lv, size, dur=max(5.0, min(14.0, budget - spent)))
-        if not r:
-            continue
+        byte_budget -= r["bytes"]
         r["nconn"] = lv
         out.append(r)
         log("    %3d 连接 → %7.2f MB/s | 抖动 CV %5.1f%% | 失败 %d"
@@ -1053,11 +1011,8 @@ def autotune(mirror, size, levels, budget):
         # 熔断: 连接失败率超过 20% 说明该节点本身不可靠, 再往上爬纯属浪费时间。
         #   实测 bn.d.miui.com 在 192 并发下 164 条连接失败, 吞吐塌到 11 MB/s,
         #   但旧逻辑仍会把 64/128/192 三档全部跑完 (~1 分钟白等)。
-        if r["errors"] > max(3, lv * 0.2):
-            log(c("    ✗ 失败 %d/%d 条连接 (>20%%), 判定该节点不可靠, 提前终止测试"
-                  % (r["errors"], lv), C_WARN))
-            if best is None:
-                best = r
+        if r["MBps"] <= 0 or r["errors"] > lv * 0.2:
+            log(c("    ⚠ 有效吞吐为零或连接失败过多，停止增加并发", C_WARN))
             break
         if best is None or r["MBps"] > best["MBps"] * 1.06:
             best = r
@@ -1094,7 +1049,7 @@ def load_tune():
         try:
             conns = int(cc.get("conns"))
             mbps = float(cc.get("MBps", 0) or 0)
-            cv = float(cc.get("cv", 999) or 999)
+            cv = float(cc.get("cv", 999))
             ts = float(cc.get("ts", 0) or 0)
         except (TypeError, ValueError):
             continue                      # 这一条不可用, 丢掉就好
@@ -1121,7 +1076,12 @@ class Downloader:
     """
 
     def __init__(self, mirrors, path, out, size, chunk=SEED, alt=None, prealloc=None,
-                 limiter=None):
+                 limiter=None, no_prealloc=False, max_conns=None):
+        self.no_prealloc = no_prealloc
+        self.max_conns = max_conns or len(mirrors)
+        self.state_error = None
+        self.paused_at = None
+        self.pause_time = 0.0
         self.mirrors, self.path, self.out, self.size = mirrors, path, out, size
         self.prealloc = prealloc     # 后台预分配线程 (在测速阶段就已开始)
         self.limiter = limiter       # 全局限速器 (None = 不限速)
@@ -1147,10 +1107,7 @@ class Downloader:
         self.dlock = threading.Lock()
         self.ctr = Counter()
         self.per = {}
-        # 累计写入字节数。⚠ 【不要拿它算进度】—— 它只表示"写盘动作发生了多少次",
-        #   含重下/让位重排的重复计数, 且不保证覆盖的单元是完整的。
-        #   进度/ETA/平均值一律用 bm_bytes()(位图)。这里只服务于
-        #   MIROM_DEBUG_ACCT 记账体检 —— 它是验证位图账目对不对的对照量。
+        # written 包含重试字节，只用于诊断。
         self.written = 0
         self.disk_t = 0.0         # 所有线程阻塞在 write() 上的累计时间
         self.plock = threading.Lock()
@@ -1198,23 +1155,8 @@ class Downloader:
             self.q.append((pos, end))
             pos = end + 1
 
-    def _pend_units(self, s, e):
-        a, b = s // UNIT, e // UNIT
-        return sum(1 for u in range(a, b + 1) if not self.done[u])
-
     def take(self, active):
-        """
-        领活。队列见底时二分剩余分片, 避免尾部塌陷。
-
-        ⚠ 修过的两个坑:
-          (1) 分片被切成正好 2*UNIT 时 mid 会算成 s, 旧实现先 pop 再判断,
-              条件不成立就【既不切分也不放回】→ 分片凭空蒸发 → 文件尾部留零块。
-              修法: 先确认可切分, 任何失败路径都要放回队列。
-          (2) 队尾最后一个大分片会被某个 worker 独吞, 队列随即清空,
-              其余 worker 全部退出 → 收尾阶段只剩 1 条连接, 实测最后 0.7% 拖 32 秒。
-              修法: 若取走后队列已空且分片还很大, 就地再切一刀, 把一半还回队列,
-              让仍在等待的 worker 有活可干。
-        """
+        """队尾仅在能够分出两个完整单元时才拆分。"""
         with self.qlock:
             if not self.q:
                 return None
@@ -1232,42 +1174,14 @@ class Downloader:
                         self.q.rotate(-1)
                     else:
                         self.q.append((s, e))      # ★ 关键: 放回, 绝不丢弃
-            rng = self.q.popleft()
-            # ⚠ 曾试过"取走后队列若空、且分片还大就再切一刀还回一半"。
-            #   实测适得其反: 分片被过度细分 → HTTP 请求数暴增 → CDN 对请求频率
-            #   有限制, 吞吐反而从 96 MB/s 崩到 3 MB/s。已回退, 保持大分片。
-            return rng
-
-    def remaining(self, active=1):
-        with self.qlock:
-            n = sum((e - s) // UNIT + 1 for s, e in self.q)
-            if n > 0:
-                # 队列只能粗估, 用已完成单元精确计算
-                return self.size - self.done_bytes()
-        return self.size - self.done_bytes()
-
+            return self.q.popleft()
     def done_bytes(self):
         with self.dlock:
-            return min(self.done_n * UNIT, self.size)
+            tail = self.size % UNIT
+            correction = (UNIT - tail) if tail and self.done[-1] else 0
+            return min(self.done_n * UNIT - correction, self.size)
 
-    def bm_bytes(self):
-        """
-        位图覆盖的字节数 —— 进度 / ETA / 平均速度的【唯一权威来源】。O(1)。
-
-        ★ 为什么不能用 self.written:
-          written 是"每向磁盘写一个字节就 +1"; 位图必须表示"这一单元整块都已落盘"。
-          两者在传输途中必然有差, 差值 = 所有在途连接手里那半个单元之和。
-          实测 (MIROM_DEBUG_ACCT=1, 2.38GB / 128~192 连接):
-            · 若位图只在【整块分片下完】时标记: 虚高最大 659.5 MB = 文件的 27%,
-              且 written 会超过文件大小 → min() 一夹, 进度条在文件还差 22MB 时
-              就显示 100.00% 然后长时间不动, 用户会以为程序死了;
-              点暂停后进度条还会再爬 8%~31% (位图在补记暂停前就读完的数据)。
-            · 改为【按单元增量标记】(见读取循环里的 _mark 调用) 之后:
-              虚高降到 42 MB = 1.7%, 正好等于每条在途连接手里那半个单元。
-          所以进度永远不超过实际完成度, 且暂停即刻停住。
-        """
-        with self.dlock:
-            return min(self.done_n * UNIT, self.size)
+    bm_bytes = done_bytes
 
     def _mark(self, s, e):
         """
@@ -1298,15 +1212,7 @@ class Downloader:
         return state_path(self.out)
 
     def load_state(self):
-        """
-        读取断点。⚠ 任何失败路径都必须把状态【真正重置干净】, 见下面的 except。
-
-        历史坑 (实测踩过): 用户删掉 tgz 但留下 .mirom.json, 工具信任"已完成 98.9%",
-        只补下剩余 83MB 就报"下载完成" —— 产出尺寸正确但 99% 是零的文件。
-        只在结尾被 MD5 拦住; 加了 --no-verify 就是静默损坏。
-        原先这个检查写在 run() 里, 于是正确性取决于"调用方记得先查一遍"。
-        现在下沉到这里: 谁调用 load_state 都不会踩中, 自洽。
-        """
+        """恢复配对的断点，兼容仅记录大小和位图的旧版断点。"""
         if not os.path.exists(self.statefile):
             return
         # 断点只有和数据文件同时存在才有意义
@@ -1319,14 +1225,14 @@ class Downloader:
             with open(self.statefile, "r", encoding="utf-8") as f:
                 st = json.load(f)
             if st.get("size") != self.size or st.get("unit") != UNIT:
-                log("断点文件不匹配, 忽略")
-                return
-            bm = bytes.fromhex(st["bitmap"]) if st.get("bitmap") else b""
-            if len(bm) == self.nunit:
-                self.done = bytearray(bm)
-                # 位图被整体替换 → 计数器必须同步重算, 否则 bm_bytes() 会读到旧值
-                # (漏掉这一步的表现: 续传时进度从 0% 开始, 看着像断点丢了)
-                self.done_n = sum(self.done)
+                raise ValueError("大小或单元不匹配")
+            if "resource" in st and st["resource"] != self.path.split("?", 1)[0]:
+                raise ValueError("断点对应不同的固件")
+            bm = bytes.fromhex(st["bitmap"])
+            if len(bm) != self.nunit or any(v > 1 for v in bm):
+                raise ValueError("位图长度或取值无效")
+            self.done = bytearray(bm)
+            self.done_n = sum(self.done)
             # 按未完成单元重建队列 (分片尺寸按剩余量自适应)
             self.q.clear()
             eff = self._eff_chunk(max(self.size - self.done_bytes(), UNIT))
@@ -1338,7 +1244,7 @@ class Downloader:
                     run_start = u
                 elif not need and run_start is not None:
                     s = run_start * UNIT
-                    e = min((u + 1) * UNIT, self.size) - 1
+                    e = min(u * UNIT, self.size) - 1
                     # 切成自适应大小的分片
                     p = s
                     while p <= e:
@@ -1350,47 +1256,16 @@ class Downloader:
             if got:
                 log("发现断点: 已完成 %s / %s (%.1f%%)"
                     % (human(got), human(self.size), got / self.size * 100))
-        except Exception as e:
-            # ★ 旧实现只打一行"从头开始", 却什么都不重置 —— 此时 self.done 可能
-            #   已经被上面赋过值了 (位图读成功、后面某步才炸)。那句话是假的, 而且
-            #   正好落进它自己注释警告的那个坑: 信任一份没校验完的位图 → 静默损坏。
-            #   这里必须真的清干净: 位图归零 + 队列重建为整份文件。
-            log("断点读取失败(%s), 从头开始" % e)
+        except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:
+            log(c("⚠ 断点读取失败，重新开始 (%s)" % exc, C_WARN))
             self._discard_state()
 
     def _discard_state(self):
-        """
-        把断点状态彻底清成"全新下载": 位图归零 + 队列重建为整份文件。
-
-        ⚠ 队列重建走 _seed() —— 别在这里手写一遍, 那样会漏掉 _eff_chunk 的自适应
-          逻辑, 而且以后改分片策略时要记得改两处。
-        ⚠ 重建失败也不能让队列空着: 空队列的表现是"启动后瞬间结束、0 字节下载",
-          比报错更难排查。所以失败时回退成固定分片自己兜一遍。
-        """
         self.done = bytearray(self.nunit)
         self.done_n = 0
-        try:
-            self.q.clear()
-        except Exception:
-            pass
-        try:
-            self._seed()
-        except Exception:
-            # 兜底: 不依赖 nconn/chunk 这些可能还没初始化的属性
-            try:
-                step = max(2 * UNIT, UNIT * 8)
-                p = 0
-                while p < self.size:
-                    q = min(p + step, self.size) - 1
-                    self.q.append((p, q))
-                    p = q + 1
-            except Exception:
-                pass
-        try:
-            if os.path.exists(self.statefile):
-                os.remove(self.statefile)
-        except Exception:
-            pass
+        self.q.clear()
+        self._seed()
+        _remove_checkpoint(self.out)
 
     def save_state(self):
         with self.dlock:
@@ -1399,17 +1274,26 @@ class Downloader:
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"size": self.size, "unit": UNIT, "bitmap": bm,
-                           "ts": time.time()}, f)
+                           "resource": self.path.split("?", 1)[0], "ts": time.time()}, f)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.statefile)
-        except Exception:
-            pass
-
+            self.state_error = None
+            return True
+        except OSError as exc:
+            self.state_error = str(exc)
+            log(c("⚠ 保存断点失败，可能无法续传 (%s)" % exc, C_WARN))
+            return False
     # ---- 工作线程 ----
     def worker(self, idx):
         m = self.mirrors[idx]
-        fh = open(self.out, "r+b", buffering=0)
+        try:
+            fh = open(self.out, "r+b", buffering=0)
+        except OSError as exc:
+            self.fatal.append(str(exc))
+            self.stop.set()
+            return
         conn, backoff = None, 0.4
-        idle = 0
         disk_local = 0.0        # 本线程累计的"阻塞在写盘"的时间
         while not self.stop.is_set():
             rng = self.take(len(self.workers))
@@ -1424,7 +1308,8 @@ class Downloader:
                 fin = self.bm_bytes() >= self.size
                 if not fin and not self.fatal:
                     for _ in range(20):
-                        time.sleep(0.05)
+                        if self.stop.wait(0.05):
+                            break
                         rng = self.take(len(self.workers))
                         if rng is not None:
                             break
@@ -1449,8 +1334,7 @@ class Downloader:
                             self._register(conn)
                         conn.request("GET", m["path"], headers=_headers(m, (pos, e)))
                         r = conn.getresponse()
-                        if r.status != 206:
-                            raise IOError("HTTP %d" % r.status)
+                        _validate_range(r, pos, e, self.size)
                         while pos <= e and not self.stop.is_set():
                             # ── 暂停检查 ──
                             #   放在读取循环最内层, 暂停延迟 ≈ 一次 512KB 读 (<1ms)。
@@ -1470,11 +1354,21 @@ class Downloader:
                             b = r.read(min(READ, e - pos + 1))
                             if not b:
                                 raise IOError("连接提前关闭")
-                            if self.limiter is not None:
-                                self.limiter.consume(len(b))
+                            if self.limiter is not None and not self.limiter.consume(len(b), self.stop):
+                                break
+                            if self.stop.is_set():
+                                break
                             tw = time.monotonic()
-                            fh.seek(pos)
-                            fh.write(b)
+                            try:
+                                fh.seek(pos)
+                                data = memoryview(b)
+                                while data:
+                                    n = fh.write(data)
+                                    if not n:
+                                        raise OSError("磁盘写入未完成")
+                                    data = data[n:]
+                            except OSError as exc:
+                                raise RangeError("写入文件失败 %s" % exc) from exc
                             disk_local += time.monotonic() - tw
                             pos += len(b)
                             self.ctr.add(len(b))
@@ -1495,13 +1389,6 @@ class Downloader:
                                 self.disk_t += disk_local
                                 disk_local = 0.0
                                 self.per[m["tag"]] = self.per.get(m["tag"], 0) + len(b)
-                        # ⚠⚠ 绝对不能写成无条件 good = True!
-                        #   内层循环的退出条件有两个: "pos > e (下完了)" 和
-                        #   "self.stop 被置位 (用户点了取消)"。旧实现不区分两者,
-                        #   取消时也会把整个分片标记成"已完成" -> 位图谎报 ->
-                        #   续传时跳过这一段 -> 文件留空洞。而且【完整性闸门也
-                        #   查不出来】(位图说它完成了), 只有最后的 MD5 能兜住。
-                        #   实测: 取消后续传完成的文件 MD5 全错。
                         if pos > e:
                             good = True
                             backoff = 0.4
@@ -1535,7 +1422,15 @@ class Downloader:
                                 self.q.appendleft((pos, e))
                         donated = True
                         break
+                    except RangeError as exc:
+                        self.fatal.append("%s@%d %s" % (m["tag"], pos, exc))
+                        self.stop.set()
+                        self._kick_conns()
+                        gave_up = True
+                        break
                     except Exception as ex:
+                        if self.stop.is_set():
+                            break
                         self.retries += 1
                         self._unregister(conn)
                         try:
@@ -1566,16 +1461,13 @@ class Downloader:
                     self.q.appendleft((s, e))
             # 放弃的分片不再回队, 否则会被反复领取→反复失败, 陷入死循环。
             # 交给结尾的完整性闸门报出来, 重新运行即可续传补齐。
-        # ⚠ 这里绝对不能调 os.fsync(): 192 个 worker 各刷一次整个 GB 级文件的脏页,
-        #   收尾阶段会直接引发 I/O 风暴, 把最后几个分片拖成龟速。
-        #   统一由 run() 在所有线程 join 之后刷一次即可。
         try:
-            fh.flush()
             fh.close()
-        except Exception:
-            pass
+        except OSError as exc:
+            self.fatal.append(str(exc))
         if conn is not None:
             self._unregister(conn)
+            conn.close()
 
     def tick(self):
         now = time.monotonic()
@@ -1588,20 +1480,23 @@ class Downloader:
 
     # ---- GUI 控制接口 (CLI 下用不到, 但无副作用) ----
     def pause(self):
-        if not self.stop.is_set():
+        if not self.stop.is_set() and not self.paused.is_set():
+            self.paused_at = time.monotonic()
             self.paused.set()
-            log(c("已暂停 —— 连接保持不断, 恢复后无缝继续", C_WARN))
+            log(c("已暂停", C_WARN))
 
     def resume(self):
         if self.paused.is_set():
+            self.pause_time += time.monotonic() - self.paused_at
+            self.paused_at = None
             self.paused.clear()
             log(c("已恢复下载", C_OK))
 
     def cancel(self):
-        self.paused.clear()
         self.stop.set()
+        self.paused.clear()
         self._kick_conns()
-        log(c("已取消 —— 断点已保留, 重跑同一条命令即可续传", C_WARN))
+        log(c("正在停止传输并保存断点", C_WARN))
 
     def _register(self, conn):
         try:
@@ -1639,7 +1534,7 @@ class Downloader:
         with self.plock:
             cur = dict(self.per)
         for tag, v in cur.items():
-            prev = self._per_prev.get(tag, v)
+            prev = self._per_prev.get(tag, 0)
             out[tag] = max(0.0, (v - prev) / dt / MB)
         self._per_prev = cur
         return out
@@ -1650,27 +1545,17 @@ class Downloader:
         if self.prealloc is not None and self.prealloc.is_alive():
             log("等待后台预分配完成...")
             self.prealloc.join()
-        # ★ 断点必须与数据文件同时存在才有意义。
-        #   实测踩过: 用户删掉 tgz 但留下 .mirom.json, 工具会信任"已完成 98.9%",
-        #   只补下剩余 83MB, 然后报"下载完成" —— 产出一个尺寸正确但 99% 是零的文件。
-        #   只是恰好被结尾的 MD5 拦住了; 若用户加了 --no-verify 就是静默损坏。
-        #   数据文件缺失或尺寸不符 → 断点已失效, 直接丢弃重新开始。
-        file_ok = os.path.exists(self.out) and os.path.getsize(self.out) == self.size
-        if not file_ok and os.path.exists(self.statefile):
-            log(c("数据文件缺失/尺寸不符, 但断点文件仍在 —— 断点已失效, 丢弃后重新开始", C_WARN))
-            try:
-                os.remove(self.statefile)
-            except Exception:
-                pass
+        if self.stop.is_set() or cancelled():
+            return False
         self.load_state()
         if not os.path.exists(self.out) or os.path.getsize(self.out) != self.size:
             log("创建文件 %s (%s)" % (self.out, human(self.size)))
             mode = os.environ.get("MIROM_PREALLOC", "auto")
             t_pa = time.time()
             with open(self.out, "wb") as f:
-                if mode == "seek":
-                    # 瞬时撑出逻辑大小, 但 Windows 上会导致 192 连接现场分配簇,
-                    # 实测传输反而慢 46 秒。仅作为兜底选项保留。
+                if self.no_prealloc or mode == "seek":
+                    # 仅设置逻辑长度，保持续传位图与文件大小一致。
+                    mode = "seek"
                     f.seek(self.size - 1)
                     f.write(b"\x00")
                 else:
@@ -1682,8 +1567,10 @@ class Downloader:
         self.t0 = time.monotonic()
         self._lt = self.t0
         self._ln = 0
+        self._tick_prev = self.t0
 
-        left = self.size - self.done_bytes()
+        resumed = self.done_bytes()
+        left = self.size - resumed
         if left <= 0:
             log("分片已全部完成, 直接校验")
             return self.verify()
@@ -1697,17 +1584,18 @@ class Downloader:
             host = next(m["host"] for m in self.mirrors if m["tag"] == t)
             log("   %-7s %-56s %3d 连接" % (t, host[:56], n))
 
-        for i in range(self.nconn):
-            t = threading.Thread(target=self.worker, args=(i,), daemon=True)
-            t.start()
-            self.workers.append(t)
-
         log("开始传输 (Ctrl+C 可安全中断, 支持续传)")
         win, last, saves = [], time.monotonic(), time.monotonic()
         samples = []
         peak = 0.0
         self.peak = 0.0
         try:
+            for i in range(self.nconn):
+                if self.stop.is_set():
+                    break
+                t = _thread(self.worker, (i,))
+                t.start()
+                self.workers.append(t)
             while any(t.is_alive() for t in self.workers):
                 time.sleep(0.5)
                 sp = self.tick()
@@ -1718,22 +1606,19 @@ class Downloader:
                 # ── 每 0.5 秒给 GUI 一个采样点 ──
                 #   折线图要的是"实时波动", 3 秒粒度太粗 (实测 118 秒只出 21 个点,
                 #   曲线全是折角)。这里与 CLI 的 3 秒显示节奏解耦, 各走各的。
-                if HOOKS["progress"] is not None:
+                if _hooks()["progress"] is not None:
                     now_t = time.monotonic()
                     dtl = max(0.001, now_t - self._tick_prev)
                     self._tick_prev = now_t
-                    # ★ 用位图, 不用 written —— 见 bm_bytes() 的注释。
-                    #   位图现在按单元增量维护, 虚高只有 ~1.7% (每条在途连接那半个单元),
-                    #   所以这个数既是真话, 又足够跟手。
                     w2 = self.bm_bytes()
-                    el2 = now_t - self.t0
+                    el2 = max(0, (self.paused_at or now_t) - self.t0 - self.pause_time)
                     with self.ilock:
                         infl2 = self.inflight
                     emit("progress", {
                         "pct": w2 / self.size * 100,
                         "speed": (sp or 0.0) / MB,
-                        "avg": (w2 / el2 / MB) if el2 > 0 else 0.0,
-                        "peak": peak / MB,
+                        "avg": ((w2 - resumed) / el2 / MB) if el2 > 0 else 0.0,
+                        "peak": max(peak, sp or 0) / MB,
                         "done": w2, "total": self.size,
                         "elapsed": el2,
                         "eta": ((self.size - w2) / sp) if sp and sp > 0 else 0.0,
@@ -1751,8 +1636,6 @@ class Downloader:
                     if cur > peak:
                         peak = cur
                         self.peak = cur
-                    # ★ db 用位图 (见 bm_bytes 注释)。written 在本函数里只服务
-                    #   于下面的记账体检, 不再参与任何对用户可见的数字。
                     db = self.bm_bytes()
                     # ── 记账体检 (MIROM_DEBUG_ACCT=1) ──
                     #   进度用位图(权威), written 是对照量。正常差值 ≈ 在途连接数 ×
@@ -1767,28 +1650,11 @@ class Downloader:
                             "| 历史最大 %.1f MB | 超出文件大小 %.1f MB"
                             % (self.written / MB, db / MB, _gap / MB,
                                self._gap_max / MB, self._won / MB))
-                    # ── 尾部退化处理 ──
-                    #   实测 cdnorg 对某些文件会在中后段突然退化。此时队列往往已空,
-                    #   剩余工作全被在途连接攥着, 光补连接没用 (新连接抢不到活就退出)。
-                    #   做法: ①把【最大的若干个】在途分片切成剩余部分还回队列;
-                    #        ②再补备用线路去认领。
-                    #
-                    #   ⚠ 踩过的坑: 最初是"让所有在途连接全部让位", 一次甩出 230+ 个
-                    #     碎片, 4 次重排等于近千个新 HTTP 请求 → CDN 直接限流,
-                    #     0.00 MB/s 卡死 + 重试飙到 144 次。所以必须:
-                    #       · 只让位最大的 K 个, 不做全量重排
-                    #       · 加冷却时间与次数上限
-                    #       · 增线总量设上限, 避免把 CDN 打死
+                    # 仅在吞吐和并行度同时下降时，将部分剩余工作交给备用线路。
                     now_m = time.monotonic()
-                    alive_n = sum(1 for t in self.workers if t.is_alive())
-                    # 判定"并行度已塌": 在途分片数远低于初始连接数。
-                    #   ⚠ 不要用"空闲连接数"来判 — 连接一旦领不到活就退出,
-                    #     空闲数永远是 0, 条件永远不成立 (实测尾部因此无人补位,
-                    #     总速度随连接数一路从 83 掉到 0.17 MB/s)。
-                    #   实测每连接吞吐基本恒定 (~0.15-0.22 MB/s), 所以总速度
-                    #   完全由"还有多少条连接在干活"决定 → 缺的是并行度, 不是带宽。
                     lost = self.inflight < self.nconn0 * 0.7
-                    degraded = (peak > 20 * MB and cur < peak * 0.5
+                    degraded = (not self.stop.is_set() and not self.paused.is_set()
+                                and peak > 20 * MB and cur < peak * 0.5
                                 and (self.size - db) > 32 * MB
                                 and now_m - self.t0 > 20)
                     if (degraded and lost and not self.q
@@ -1809,12 +1675,12 @@ class Downloader:
                     if degraded and lost and self.alt and self.nconn < self.nconn0 * 1.6:
                         m = self.alt.pop(0)
                         add = min(64, max(32, self.nconn0 // 3))
-                        add = min(add, int(self.nconn0 * 1.6) - self.nconn)
+                        add = min(add, int(self.nconn0 * 1.6) - self.nconn,
+                                  self.max_conns - self.nconn)
                         if add > 0:
                             for _ in range(add):
                                 self.mirrors.append(m)
-                                t = threading.Thread(target=self.worker,
-                                                     args=(len(self.mirrors) - 1,), daemon=True)
+                                t = _thread(self.worker, (len(self.mirrors) - 1,))
                                 t.start()
                                 self.workers.append(t)
                             self.nconn += add
@@ -1844,36 +1710,36 @@ class Downloader:
                         self.save_state()
                         saves = time.monotonic()
         except KeyboardInterrupt:
-            if TTY:
-                _safe_write("\n")
-            log(c("收到 Ctrl+C, 正在保存断点...", C_WARN))
-            self.stop.set()
+            self.cancel()
         finally:
             if TTY:
                 _safe_write("\n")
+            if any(t.is_alive() for t in self.workers):
+                self.stop.set()
+                self._kick_conns()
             for t in self.workers:
-                t.join(timeout=6)
-            # ★ 全部线程退出后统一刷一次盘 (而不是每个 worker 各刷一次)
+                t.join()
             try:
                 with open(self.out, "r+b") as f:
-                    f.flush()
                     os.fsync(f.fileno())
-            except Exception:
-                pass
-            if not self.fatal:
+            except OSError as exc:
+                self.fatal.append("文件刷盘失败 %s" % exc)
+                _remove_checkpoint(self.out)
+            else:
                 self.save_state()
 
         if self.fatal:
             log(c("存在失败分片: %s" % self.fatal[:3], C_BAD))
-            log("可重新运行本命令续传")
             return False
-        # ★ 完整性闸门: 尺寸校验挡不住"预分配留下的空洞", 必须逐单元确认都写过了
+        if self.stop.is_set() or cancelled():
+            return False
         with self.dlock:
             missing = [i for i, v in enumerate(self.done) if not v]
         if missing:
             log(c("❌ 有 %d 个分片未写入 (文件存在空洞)! 首缺位置: %s"
                   % (len(missing), ["%dMB" % (i * UNIT // MB) for i in missing[:8]]), C_BAD))
-            log("   已保留断点, 重新运行本命令即可自动补下缺失分片")
+            if not self.state_error:
+                log("   已保留断点，重新运行即可补下缺失分片")
             return False
         self.last_samples = samples
         return self.verify()
@@ -1882,10 +1748,10 @@ class Downloader:
         if os.path.getsize(self.out) != self.size:
             log(c("尺寸校验失败", C_BAD))
             return False
-        el = time.monotonic() - self.t0
+        el = time.monotonic() - self.t0 - self.pause_time
         if TTY:
             _safe_write("\n")
-        log(c("下载完成", C_OK))
+        log(c("分片传输完成", C_OK))
         log("  大小   : %s (%d 字节)" % (human(self.size), self.size))
         log("  耗时   : %s" % hms(el))
         if self.ctr.n > 0 and el > 0:
@@ -1922,41 +1788,22 @@ class Downloader:
 
 # ─────────────────────────── 校验 ───────────────────────────
 def start_prealloc(out, size):
-    """
-    后台预分配磁盘空间。
-
-    预分配(truncate)是纯磁盘操作, Windows 会真实写入一遍零: 5.8GB 约 11 秒。
-    如果等到下载开始前才做, 这 11 秒就是纯等待。
-    但紧接着的"探测各节点 + 单连接基准测速"有约 40 秒是纯网络等待,
-    正好把磁盘操作藏进去 —— 下载开始时文件已经准备好了。
-    """
+    """预检通过后预分配。正在执行的系统调用结束前必须保留下载锁。"""
     def _work():
         try:
-            d = os.path.dirname(os.path.abspath(out))
-            if d:
-                os.makedirs(d, exist_ok=True)
-            if os.path.exists(out) and os.path.getsize(out) == size:
+            if cancelled() or (os.path.isfile(out) and os.path.getsize(out) == size):
                 return
-            t0 = time.time()
             with open(out, "wb") as f:
                 write_prealloc(f, size)
-            log("   后台预分配完成 (%s / %.1f 秒, 已与测速阶段重叠)"
-                % (human(size), time.time() - t0))
-        except Exception as e:
-            log("   后台预分配失败: %s (稍后会就地补做)" % e)
-    t = threading.Thread(target=_work, daemon=True, name="prealloc")
+        except OSError as exc:
+            log(c("⚠ 后台预分配失败，将在下载前重试 (%s)" % exc, C_WARN))
+    t = _thread(_work, name="prealloc")
     t.start()
     return t
 
 
-HASH_IN_NAME = re.compile(r"_([0-9a-f]{8,32})(?:_[0-9][0-9.]*)?\.(?:tgz|tar\.gz|zip)$", re.I)
-#   ⚠ 这里踩过坑: 卡刷包(Recovery ZIP)的命名是
-#        miui_<机型>_<版本>_<hash>_<安卓版本>.zip
-#     哈希后面还跟着 "_10.0", 不在扩展名正前方。
-#     旧正则写死 "_<hash>.zip", 于是 miui_DAVINCI_20.5.6_028480154d_10.0.zip
-#     匹配不到 → MD5 校验被静默跳过 → 等于没校验。已加可选后缀组。
-
-
+# 兼容 MIUI 的 _hash_版本.zip、_hash.tgz 和 HyperOS 的 -hash.zip/-hash.tgz。
+HASH_IN_NAME = re.compile(r"[_-]([0-9a-f]{8,32})(?:_[0-9][0-9.]*)?\.(?:tgz|tar\.gz|zip)$", re.I)
 def embedded_hash(filename):
     m = HASH_IN_NAME.search(filename)
     return m.group(1) if m else None
@@ -1984,8 +1831,8 @@ def verify_md5(path, expect_prefix):
     sys.stdout.write("\r" + " " * 30 + "\r") if _stdout_ok() else None
     dig = h.hexdigest()
     ok = dig[:len(expect_prefix)].lower() == expect_prefix.lower()
-    log("  MD5    : %s   (文件名内嵌: %s)  耗时 %.0fs" % (dig, expect_prefix, time.time() - t0))
-    log("  校验   : %s" % (c("✅ 一致, 文件完整", C_OK) if ok else c("❌ 不一致! 文件可能损坏", C_BAD)))
+    log("  MD5    : %s   (预期值: %s)  耗时 %.0fs" % (dig, expect_prefix, time.time() - t0))
+    log("  校验   : %s" % (c("✅ 与预期值一致", C_OK) if ok else c("❌ 不一致! 文件可能损坏", C_BAD)))
     return dig, ok
 
 
@@ -2161,8 +2008,7 @@ def selftest():
     print("[镜像展开]")
     i = parse_url("https://bigota.d.miui.com/V1/x_images_V1_20200101.0000.00_10.0_cn_abcdef1234.tgz")
     alive = expand_mirrors(i)
-    chk("默认跳过挂死节点", all(m["tag"] not in ("bigota", "hugeota") for m in alive),
-        "共 %d 个" % len(alive))
+    chk("保留来源节点并优先探测", alive[0]["tag"] == "bigota")
     chk("展开后仍能取到全部 5 个", len(expand_mirrors(i, (), True)) == 5)
     chk("路径在所有镜像中一致", len({m["path"] for m in alive}) == 1)
 
@@ -2350,9 +2196,9 @@ def build_parser():
     """构造命令行解析器。单独抽出来是为了让 GUI 也能复用同一份参数定义
     (GUI 直接构造一个同字段的 Namespace 传给 run_flow, 不碰 sys.argv)。"""
     ap = argparse.ArgumentParser(
-        description="小米 ROM 官方下载加速器 (破单连接限速 / 自动选线 / 并发调优)",
+        description="小米 ROM 下载器 (自动选线 / 并发调优 / 文件校验)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("用法:")[1] if "用法:" in __doc__ else "")
+        epilog=__doc__.split("用法:")[1] if __doc__ and "用法:" in __doc__ else "")
     ap.add_argument("url", nargs="?",
                     help="任意一个小米 CDN 下载链接 (用 --selftest 时可省略)")
     ap.add_argument("-o", "--outdir", default=".", help="输出目录 (默认当前目录)")
@@ -2363,7 +2209,7 @@ def build_parser():
     ap.add_argument("--max-conns", type=int, default=256, help="自动调优上限 (默认 256)")
     ap.add_argument("--chunk-mb", type=int, default=16, help="初始分片 MB (默认 16)")
     ap.add_argument("--single", action="store_true",
-                    help="只测试并使用单连接最快的线路 (最稳, 同时隐含 --no-failover)")
+                    help="使用单连接采样最快的线路，禁用自动换线")
     ap.add_argument("--retune", action="store_true",
                     help="忽略 24 小时内的调优缓存, 强制重新爬坡")
     ap.add_argument("--insecure", action="store_true",
@@ -2376,15 +2222,16 @@ def build_parser():
     ap.add_argument("--no-lock", action="store_true",
                     help="不创建单实例锁文件 (默认会加锁, 防止两个实例写坏同一文件)")
     ap.add_argument("--force", action="store_true",
-                    help="目标文件已存在且校验通过时也强制重新下载")
-    ap.add_argument("--multi", action="store_true", help="多线路聚合 (最快)")
+                    help="忽略旧断点，强制从头下载")
+    ap.add_argument("--md5", metavar="HEX", help="按指定的完整 32 位 MD5 校验（优先于文件名）")
+    ap.add_argument("--verify-only", action="store_true", help="仅校验同名本地文件，不下载")
+    ap.add_argument("--multi", action="store_true", help="启用多线路聚合，共享连接预算")
     ap.add_argument("--no-failover", action="store_true",
                     help="禁用线路退化自动切换 (严格单线)")
     ap.add_argument("--probe", action="store_true", help="只测速, 不下载")
     ap.add_argument("--no-verify", action="store_true", help="跳过 MD5 校验")
     ap.add_argument("--add-host", action="append", default=[], help="追加自定义镜像 host")
-    ap.add_argument("--include-dead", action="store_true",
-                    help="也探测已知挂死的 bigota/hugeota (默认跳过)")
+    ap.add_argument("--include-dead", action="store_true", help="额外测试全部备用节点")
     ap.add_argument("--budget", type=float, default=120.0,
                     help="并发调优总时间预算(秒, 所有节点合计; 默认 120)")
     ap.add_argument("--no-color", action="store_true", help="禁用彩色输出")
@@ -2397,80 +2244,119 @@ def build_parser():
     return ap
 
 
-def run_flow(a):
-    """
-    实际流程: 探测 → 调优 → 下载 → 校验。
-    入参 a 是 argparse.Namespace —— CLI 由 build_parser().parse_args() 产生,
-    GUI 由 MiromEngine 自己合成同字段的 Namespace。返回进程退出码。
+def _remove_checkpoint(out):
+    try:
+        os.remove(state_path(out))
+    except FileNotFoundError:
+        pass
 
-    ⚠ 这里【不能】调用 ap.error()/sys.exit() 这类会抛 SystemExit 的东西,
-      否则后台线程里会静默死掉。参数校验一律返回非 0 退出码。
-    """
-    if not a.url:
-        log(c("❌ 未提供下载链接", C_BAD))
+
+def _verify_existing(path, expected, result):
+    result["verification"] = "unavailable"
+    if not os.path.isfile(path) or not expected:
+        log(c("无法校验，文件不存在或文件名不含 MD5 前缀。原文件未改动。", C_WARN))
         return 2
+    stage("verify", "校验本地文件", 4)
+    _, good = verify_md5(path, expected)
+    result["verification"] = "passed" if good else "failed"
+    return 0 if good else 2
 
-    # ── 取消检查点 ──
-    #   探测(①)和单连接基准测速(②)合计要跑 40 秒以上, 期间 Downloader 尚未创建,
-    #   靠 cancelled() 才能在阶段边界及时收手 (见 HOOKS["cancelled"] 的注释)。
+
+def _prepare_output(a, task, info, out, size):
+    """在预分配可能改变数据文件之前检查旧断点和可用空间。"""
+    expected = a.md5 or embedded_hash(info["file"])
+    same_size = os.path.isfile(out) and os.path.getsize(out) == size
+    has_state = os.path.isfile(state_path(out))
+    if a.force or not same_size:
+        _remove_checkpoint(out)
+    elif not has_state and expected and (a.md5 or not a.no_verify):
+        log("已有同名文件，正在检查是否完整")
+        if verify_md5(out, expected)[1]:
+            task.result.update(mode="existing", verification="passed")
+            return 0
+        log(c("现有文件校验不符，将重新下载", C_WARN))
+
+    if not same_size:
+        ok, free = check_space(out, size)
+        if not ok:
+            log(c("❌ 空间不足，剩余 %s，需要 %s（含余量）" %
+                  (human(free), human(size * 1.03)), C_BAD))
+            return 1
+        if not a.no_prealloc:
+            task.prealloc = start_prealloc(out, size)
+    return None
+
+
+def run_flow(a, hooks=None, result=None):
+    """每次调用拥有独立的回调、网络配置、文件锁和结果。"""
+    if result is None:
+        result = {}
+    result.update(mode="probe" if a.probe else "download", verification="skipped")
+    import math
+    if (not a.url or a.conns < 0 or a.max_conns < 1 or a.chunk_mb < 1 or a.limit < 0
+            or not math.isfinite(a.limit) or not math.isfinite(a.budget) or a.budget < 0):
+        log("链接或下载参数无效")
+        return 2
+    if a.md5 and not re.fullmatch("[0-9a-fA-F]{32}", a.md5):
+        log("MD5 必须为 32 位十六进制")
+        return 2
+    if (a.multi and a.single) or (a.verify_only and (a.probe or a.force)):
+        log("任务选项相互冲突")
+        return 2
+    task = SimpleNamespace(hooks=dict(HOOKS if hooks is None else hooks),
+                           context=ssl.create_default_context() if a.insecure else CTX,
+                           proxy=None, lock=None, prealloc=None, result=result)
+    if a.insecure:
+        task.context.check_hostname = False
+        task.context.verify_mode = ssl.CERT_NONE
+    with _bind(task):
+        try:
+            return _execute(a, task)
+        finally:
+            if task.prealloc is not None:
+                task.prealloc.join()
+            release_lock(task.lock)
+
+
+def _execute(a, task):
     def bail():
-        log(c("已取消 —— 断点已保留, 重跑同一条命令即可续传", C_WARN))
+        log(c("任务已取消", C_WARN))
         return 130
 
-    def cleanup_prealloc():
-        if prealloc:
-            try:
-                prealloc.cancel()
-            except Exception:
-                pass
-    if a.insecure:
-        set_insecure(True)
-    global PROXY
     pspec = (a.proxy or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
              or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy"))
     if pspec:
-        PROXY = parse_proxy(pspec)
-        if PROXY:
-            log("代理: %s:%d" % PROXY)
-        elif pspec.lower().startswith("socks"):
-            # parse_proxy 对 SOCKS 返回 None (见那里的注释)。这里给出【唯一】一句
-            # 说明, 而不是"先宣布代理已设置、再警告它不能用"。
-            log(c("❌ 不支持 SOCKS 代理 (本工具只会发 HTTP CONNECT)。"
-                  "请改用 HTTP 代理, 或用 privoxy 把 SOCKS 转成 HTTP。\n"
-                  "   已忽略该设置, 将尝试直连。", C_WARN))
+        task.proxy = parse_proxy(pspec)
+        if task.proxy:
+            log("代理已启用")
         else:
-            log(c("⚠ 无法识别的代理设置 %r, 已忽略" % pspec, C_WARN))
-
-    # Unix 下把 SIGTERM 也转成可优雅保存断点的中断
-    if not IS_WIN:
-        try:
-            import signal
-
-            def _term(signum, frame):
-                raise KeyboardInterrupt()
-            signal.signal(signal.SIGTERM, _term)
-        except Exception:
-            pass
-
-    info = parse_url(a.url)
+            log(c("⚠ 代理配置不支持，使用直连", C_WARN))
+    try:
+        info = parse_url(a.url)
+    except ValueError as exc:
+        log(c("❌ %s" % exc, C_BAD))
+        return 2
     mirrors = expand_mirrors(info, a.add_host, a.include_dead)
     print()
     log("小米 ROM 下载加速器  %s" % BYLINE)
     log("  版本目录 : %s" % info["version"])
     log("  文件名   : %s" % info["file"])
-    log("  镜像节点 : %d 个%s" % (len(mirrors),
-                                 "" if a.include_dead else " (已跳过已知挂死的 bigota/hugeota)"))
+    log("  待测节点 : %d 个" % len(mirrors))
     print()
 
-    # ── 1. 探测 ──
-    stage("probe", "探测节点", 1)
-    log(c("① 探测各节点可用性 (含假206挂死检测)", C_DIM))
     alive = []
     out = os.path.join(a.outdir, info["file"])
-    # --save-as: 只改本地文件名, 不改 URL 路径, 也不改 MD5 的提取来源。
-    # ⚠ 有个容易写错的地方: 内嵌 MD5 必须从【原始文件名 info["file"]】提取,
-    #   不能从改名后的 out 里提 —— 副本名 "xxx (1).zip" 匹配不上正则,
-    #   结果就是副本静默跳过校验。
+    task.result["full_md5"] = len(a.md5 or embedded_hash(info["file"]) or "") == 32
+    if a.verify_only:
+        if os.path.isfile(out):
+            emit("meta", dict(filename=info["file"], out=out, size=os.path.getsize(out),
+                              version_dir=info["version"], md5_prefix=a.md5 or embedded_hash(info["file"])))
+        task.result.update(mode="verify_only", out=out)
+        return _verify_existing(out, a.md5 or embedded_hash(info["file"]), task.result)
+    if not mirrors:
+        log(c("❌ 带参数的链接只允许使用原下载节点，请检查直链域名", C_BAD))
+        return 2
+    stage("probe", "探测节点", 1)
     if getattr(a, "save_as", None):
         _sn = safe_name(str(a.save_as))
         if _sn:
@@ -2478,12 +2364,8 @@ def run_flow(a):
             # 这里自动挪到 (2)/(3)…, 绝不覆盖任何已有文件。
             out = unique_copy_path(os.path.join(a.outdir, _sn))
     size = 0
-    prealloc = None
-
-    # ── 输出路径预检 ──
-    #   放在最前面: 路径太长/目录建不出来这种事, 必须在花掉两分钟探测+调优【之前】
-    #   就告诉用户。--probe 不写盘, 跳过。
     if not a.probe:
+        task.result["out"] = out
         _risk = path_risk(out)
         if _risk:
             log(c("❌ 输出路径不可用", C_BAD))
@@ -2491,101 +2373,58 @@ def run_flow(a):
                 log("   %s" % _ln)
             return 1
 
-    # ── 单实例锁 ──
-    #   必须在任何写盘动作之前拿到 (下面的后台预分配就会写盘)。
-    #   GUI/EXE 场景下用户双击两次图标几乎是必然事件, 没有这把锁
-    #   两个进程会各写各的分片, 最终文件必然损坏。
-    lock = ""
     if not a.no_lock and not a.probe:
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
-        except Exception:
-            pass
-        lock, lerr = acquire_lock(out)
+        task.lock, lerr = acquire_lock(out)
         if lerr:
-            log(c("❌ %s。若确认没有别的实例在跑, 请加 --no-lock。" % lerr, C_BAD))
+            log(c("❌ %s" % lerr, C_BAD))
             return 1
-        if lock:
-            global CURRENT_LOCK
-            CURRENT_LOCK = lock
-            atexit.register(release_lock, lock)
-
+    if not a.probe and a.save_as and os.path.exists(out):
+        log(c("❌ 副本路径已被占用，请重试", C_BAD))
+        return 1
     # ── 测量结果记录 ──
     #   把探测/基准/爬坡的【结构化】结果攒起来, 通过 measure 钩子交给 UI。
     #   CLI 下钩子是 None, 零开销; GUI 下用来支持"导出测速数据"
     #   (旧实现只把这些数字打印成日志, 一条都没留, 所以没东西可导)。
-    measure = {"url": a.url, "file": info["file"], "host": info["host"],
+    measure = {"url": a.url.split("#")[0].split("?")[0], "file": info["file"], "host": info["host"],
                "version": info["version"], "size": 0, "ts": time.time(),
                "probe": [], "baseline": [], "ramp": [], "chosen": None,
-               "proxy": pspec or "", "limit_mbps": a.limit}
+               "proxy": "已启用" if task.proxy else "", "limit_mbps": a.limit}
 
     def m_emit():
         emit("measure", measure)
 
     for m in mirrors:
         if cancelled():
-            if prealloc:
-                try:
-                    prealloc.cancel()
-                except Exception:
-                    pass
             return bail()
         r = probe(m)
+        if cancelled():
+            return bail()
+        if r["ok"] and (r["size"] <= 0 or (size and r["size"] != size)):
+            r.update(ok=False, err="文件大小不一致，已排除该镜像")
         q = m.get("quality", "?")
         measure["probe"].append({
             "tag": m["tag"], "host": m["host"], "quality": q,
             "ok": bool(r.get("ok")), "size": int(r.get("size") or 0),
-            "ttfb_ms": r.get("ttfb_ms"), "dns_ms": r.get("dns_ms"),
-            "tcp_ms": r.get("tcp_ms"), "server": r.get("server", ""),
+            "ttfb_ms": r.get("ttfb_ms"), "connect_ms": r.get("connect_ms"),
+            "server": r.get("server", ""),
             "range": bool(r.get("range")),
-            # 劣质节点: 没有 ttfb 却有 stall_rate, 这个字段是它的核心特征
             "stall_kbps": round(r.get("stall_rate", 0) / 1024.0, 1)
                           if r.get("stall_rate") else None,
             "err": r.get("err"),
         })
         m_emit()
         if r["ok"]:
+            m["size"] = r["size"]
             alive.append((m, r))
             log("   %-7s %s %s  %s  TTFB %sms  %s"
                 % (m["tag"], c(q, C_OK), c("可用", C_OK), human(r["size"]),
                    r["ttfb_ms"], r["server"]))
             if not size:
                 size = r["size"]
-                # ── 已有完整文件? 先校验, 通过就不必再下一次 ──
-                #   旧行为: 只要没有断点文件就无脑重下 7GB, 哪怕文件早就下好了且完好。
-                #   --force 可强制重下。
-                if not a.force and not a.probe and not a.no_verify:
-                    eh0 = embedded_hash(info["file"])
-                    # ★ 关键判据: 【有没有断点文件】, 而不是"文件在不在、尺寸对不对"。
-                    #   踩过的坑 (两边都踩了, 记录在这里):
-                    #     · 取消后的文件是【预分配】过的, 尺寸和完整文件一模一样。
-                    #       于是"同名文件已存在且尺寸相符"对每个续传任务都成立 ——
-                    #       每按一次继续就要把整个 2.4GB 重算一遍 MD5 (7GB 要十几秒),
-                    #       算完必然"不通过", 然后又去重下。续传等于白做。
-                    #     · 更难查的是: 一旦在"不通过"分支里丢掉断点, 续传进度就没了。
-                    #   正确逻辑:
-                    #     有断点 → 那是续传, 交给 Downloader.load_state() 恢复, 别插嘴;
-                    #     无断点 → 才可能是"上次下好了没删", 值得花一次 MD5 确认。
-                    _sf0 = state_path(out)
-                    has_state = os.path.exists(_sf0)
-                    if (not has_state and eh0
-                            and os.path.exists(out) and os.path.getsize(out) == size):
-                        log("检测到同名文件已存在且尺寸相符, 先校验...")
-                        _, good = verify_md5(out, eh0)
-                        if good:
-                            log(c("文件已完整且 MD5 通过, 无需重新下载 (要强制重下请加 --force)", C_OK))
-                            return 0
-                        # 无断点却校验不通过 = 文件坏了, 必须重下整份。
-                        # (这里没有断点文件要清, 说清楚即可)
-                        log(c("校验不通过, 将重新下载整份文件", C_WARN))
-                # ★ 第一个节点探到大小就【立刻】开始后台预分配, 不等三个节点探完。
-                #   原因: Windows 预分配要真写一遍零, 实测约 2~4 秒/GB ——
-                #   7.11GB 花了 26.1 秒, 而"探测剩余节点 + 单连接测速"窗口只有 22 秒,
-                #   于是露出 4 秒的 "等待后台预分配完成..." 阻塞 (实测抓到)。
-                #   提前 ~10 秒起步, 才能把这段磁盘时间彻底藏进网络等待里。
-                # ★ --probe 只测速, 绝不能在磁盘上留下一个整份大小的文件。
-                #   实测踩过: 只跑 --probe 却留下 7.28GB 的全零 tgz。
-                prealloc = None if (a.no_prealloc or a.probe) else start_prealloc(out, size)
+                if not a.probe:
+                    rc = _prepare_output(a, task, info, out, size)
+                    if rc is not None:
+                        return rc
         else:
             log("   %-7s %s %s  %s"
                 % (m["tag"], c(q, C_WARN), c("不可用", C_BAD), r.get("err", "?")))
@@ -2595,13 +2434,7 @@ def run_flow(a):
         log(c("所有节点均不可用", C_BAD))
         return 1
 
-    # 探测阶段结束 → 用户可能在探测期间就点了取消
     if cancelled():
-        if prealloc:
-            try:
-                prealloc.cancel()
-            except Exception:
-                pass
         return bail()
 
     # ── 磁盘探测: 不假设用户的介质是 SSD ──
@@ -2611,98 +2444,125 @@ def run_flow(a):
     log("      %s" % c(hint_text, C_DIM))
     if dtype in ("network", "removable"):
         log(c("      ⚠ 该介质写入带宽有限, 已自动收敛并发, 否则写队列打满会导致重试激增", C_WARN))
-    a.max_conns = min(a.max_conns, cap_conns)
+    max_conns = min(a.max_conns, cap_conns, max(8, size // (4 * MB)))
     # 把文件/镜像/磁盘信息一次性交给 UI, 用于填「文件信息卡片」和「镜像徽章」
     emit("meta", {
         "version_dir": info["version"], "filename": info["file"],
-        "size": size, "out": out,
+        "size": size, "out": None if a.probe else out,
         "disk_type": dtype, "disk_text": dtext,
         "disk_cap_conns": cap_conns, "disk_hint": hint_text,
-        "md5_prefix": embedded_hash(info["file"]),
-        "mirrors": [{"tag": t, "host": h, "quality": q, "note": n,
-                     # enabled=False 的是被自动剔除的挂死节点。
-                     # UI 要把它们也画出来并置灰 —— 否则用户看到自己给的
-                     # bigota 链接"消失"了, 会以为程序没识别成功。
-                     "enabled": any(mm["tag"] == t for mm in mirrors)}
-                    for t, h, _r, q, n in CDN_HOSTS],
+        "md5_prefix": a.md5 or embedded_hash(info["file"]),
+        "device": re.split(r"[_-]", re.sub("^miui_", "", info["file"]), 1)[0],
+        "mirrors": [{"tag": v["tag"], "host": v["host"], "enabled": v["ok"],
+                     "note": v.get("err") or v["host"]} for v in measure["probe"]],
     })
     if a.chunk_mb > hint_chunk:
         log(c("提示: %s, 分片已由 %d MB 自动下调为 %d MB"
               % (hint_text.split(":")[0], a.chunk_mb, hint_chunk), C_WARN))
-        a.chunk_mb = hint_chunk
 
-    # ── 磁盘空间预检: 别下到 90% 才发现盘满了 ──
-    if not a.probe:
-        ok, free = check_space(out, size)
-        if free:
-            log("空间: 目标盘剩余 %s, 需要 %s" % (human(free), human(size)))
-        if not ok:
-            log(c("❌ 磁盘空间不足: 剩余 %s, 需要 %s (含 3%% 余量)。已中止。"
-                  % (human(free), human(size * 1.03)), C_BAD))
-            return 1
+    measure["size"] = size
+    budget = min(a.conns, cap_conns) if a.conns else max_conns
+    selection = _select_connections(a, alive, size, budget, measure, m_emit)
+    if selection is None or cancelled():
+        return bail()
+    best_m, best_n = selection
+    if a.probe:
+        log("测速完成")
+        return 0
 
-    # 预分配已在上面探测到大小后立即启动 (见 ① 里的 start_prealloc)
-    print()
+    # 多线路同时传输与追加备用线路共用连接预算。
+    candidates = [m for m, _ in alive if m is not best_m]
+    if a.multi and candidates:
+        rates = {v["tag"]: v["MBps"] for v in measure["baseline"]}
+        lines = [best_m] + [m for m in candidates
+                            if rates.get(m["tag"], 0) > 0
+                            and rates[m["tag"]] >= rates.get(best_m["tag"], 0) * 0.2]
+        plan = [lines[i % len(lines)] for i in range(best_n)]
+        alt = []
+    else:
+        plan = [best_m] * best_n
+        alt = [] if a.no_failover or a.single else candidates
+    log("下载计划 %d 个连接，使用 %s" %
+        (len(plan), ", ".join(dict.fromkeys(m["tag"] for m in plan))))
+    limiter = RateLimiter(a.limit * MB) if a.limit > 0 else None
+    d = Downloader(plan, info["path"], out, size, chunk=min(a.chunk_mb, hint_chunk) * MB,
+                   alt=alt, prealloc=task.prealloc, limiter=limiter,
+                   no_prealloc=a.no_prealloc, max_conns=budget)
+    emit("attach", d)
+    stage("download", "下载", 3)
+    if not d.run():
+        task.result.update(resumable=not d.state_error and os.path.isfile(state_path(out)))
+        return bail() if cancelled() or (d.stop.is_set() and not d.fatal) else 1
 
-    # ── 2. 选线与调优 ──
+    expected = a.md5 or embedded_hash(info["file"])
+    if expected and (a.md5 or not a.no_verify):
+        stage("verify", "完整性校验", 4)
+        _, good = verify_md5(out, expected)
+        task.result["verification"] = "passed" if good else "failed"
+        # 全满断点不能用于修复校验失败的文件。失败时保留数据以供排查。
+        _remove_checkpoint(out)
+        if not good:
+            return 2
+    else:
+        log(c("⚠ 下载完成，未执行 MD5 校验", C_WARN))
+        _remove_checkpoint(out)
+    log(c("全部完成 ✅", C_OK))
+    return 0
+
+
+def _select_connections(a, alive, size, max_conns, measure, m_emit):
     cache = load_tune()
     stage("tune", "并发调优", 2)
-    log(c("② 单连接基准测速 (识别限速类型)", C_DIM))
     base = {}
     for m, r in alive:
         if cancelled():
-            if prealloc:
-                try:
-                    prealloc.cancel()
-                except Exception:
-                    pass
-            return bail()
-        s = speed_test(m, 1, size, dur=7.0, warm=3.0)
+            return None
+        # 小包、手动并发和限速模式直接复用首段采样，避免测速流量大于文件。
+        if r.get("stall_rate") and (size < 512 * MB or a.conns or a.limit):
+            s = {"MBps": r["stall_rate"] / MB, "sample": "首段"}
+        else:
+            s = speed_test(m, 1, size, dur=4.0, warm=1.0)
+        if cancelled():
+            return None
         if s:
             base[m["tag"]] = s["MBps"]
             measure["baseline"].append({
                 "tag": m["tag"], "nconn": 1, "MBps": round(s["MBps"], 2),
-                "min": round(s.get("min", 0), 2), "max": round(s.get("max", 0), 2),
-                "cv": round(s.get("cv", 0), 1), "errors": s.get("errors", 0),
-                "limited": s["MBps"] < 3,
+                "min": s.get("min"), "max": s.get("max"),
+                "cv": s.get("cv"), "errors": s.get("errors"),
+                "sample": s.get("sample", "基准"),
             })
             m_emit()
-            log("   %-7s 单连接 %6.2f MB/s  %s"
-                % (m["tag"], s["MBps"],
-                   c("← 典型单连接限速, 必须靠并发", C_WARN) if s["MBps"] < 3 else c("← 单连接即较快", C_OK)))
+            log("   %-7s 单连接 %6.2f MB/s" % (m["tag"], s["MBps"]))
     print()
 
-    if a.conns:
-        best_m, best_n = alive[0][0], a.conns
-        log(c("③ 使用手动并发: %d 连接 × %s" % (best_n, best_m["tag"]), C_DIM))
+    cands = sorted(alive, key=lambda item: -base.get(item[0]["tag"], 0))
+    best_sp, best_cv = None, None
+    small = size < 512 * MB and all(r.get("stall_rate") for _, r in alive)
+    if a.conns or small or a.limit:
+        best_m = cands[0][0]
+        if a.conns:
+            best_n = max_conns
+        elif a.limit:
+            best_n = min(max_conns, max(1, int(a.limit / max(0.01, base.get(best_m["tag"], 0))) + 1))
+        else:
+            best_n = min(max_conns, max(1, min(8, size // (4 * MB))))
+        log("根据单连接结果选择 %s，使用 %d 个连接" % (best_m["tag"], best_n))
     else:
-        log(c("③ 并发爬坡找拐点 (%s)" % ("单线最稳" if a.single else "既快又稳"), C_DIM))
-        cands = sorted(alive, key=lambda x: -base.get(x[0]["tag"], 0))
         if a.single:
-            # --single: 只测「单连接基准最快」的那一条, 省掉对其余节点的爬坡。
-            #   旧版本这个参数在 --help 里写着却从未被引用 —— 纯摆设, 已修。
             cands = cands[:1]
-            log("  仅测试候选线路 %s (--single)" % cands[0]["tag"])
         best_m, best_n, best_sp, best_cv = None, 0, 0, 999
-        levels = [64, 128, 192, 256]
-        levels = [l for l in levels if l <= a.max_conns]
-        if not levels:
-            # --max-conns 比最低档还小时 (如 --max-conns 32), 旧版本得到空 levels
-            # → 调优失败 → 回退写死的 128 连接, 直接突破用户设定的上限。已修。
-            levels = [max(1, a.max_conns)]
-        # budget 是【所有节点合计】的总预算, 不是每个节点各给一份 ——
-        # 否则 3 个节点 × 90 秒 = 4.5 分钟, 对只想快速开下的人来说太久。
-        # ── 复用上次的调优结果 ──
-        #   旧版本 load_tune() 读出来的值从未被使用 (只写不读的死代码)。
-        #   现在: 24 小时内测过同一节点就直接复用, 跳过几十秒爬坡 ——
-        #   连续下同一机型的多个版本时体感提升明显。--retune 可强制重测。
+        levels = [4, 8, 16, 32, 64, 128, 192, 256]
+        levels = [level for level in levels if level < max_conns] + [max_conns]
         cached_hit = None
         if not a.retune:
             hits = []
             for m, _ in cands:
                 cc = cache.get(m["host"])
-                if cc and time.time() - cc.get("ts", 0) < 24 * 3600 and cc.get("conns"):
-                    hits.append((m, min(int(cc["conns"]), a.max_conns),
+                if (cc and 0 <= time.time() - cc["ts"] < 24 * 3600
+                        and cc["conns"] <= max_conns and cc["MBps"] > 0
+                        and base.get(m["tag"], 0) > 0):
+                    hits.append((m, cc["conns"],
                                  float(cc.get("MBps", 0)), float(cc.get("cv", 999.0)),
                                  time.time() - cc["ts"]))
             # ⚠ 多个节点都有缓存时, 必须用与爬坡【相同】的"既快又稳"准则来挑,
@@ -2723,17 +2583,19 @@ def run_flow(a):
             # budget 是【所有节点合计】的总预算, 不是每个节点各给一份 ——
             # 否则 3 个节点 × 90 秒 = 4.5 分钟, 对只想快速开下的人来说太久。
             deadline = time.monotonic() + a.budget
+            remaining_bytes = min(256 * MB, size // 10)
             for m, _ in cands:
                 if cancelled():
-                    prealloc and prealloc.cancel()
-                    return bail()
+                    return None
                 remain = deadline - time.monotonic()
-                if remain < 18:
+                if remain < 8 or remaining_bytes < MB:
                     log("  (调优总预算已用完, 跳过剩余节点)")
                     break
                 log("  测试 %s ... (剩余预算 %.0fs)" % (m["tag"], remain))
-                b, allv = autotune(m, size, levels, remain)
-                # 爬坡的【每一档】都记下来 —— 拐点长什么样, 这是唯一的一手证据
+                b, allv = autotune(m, size, levels, remain, remaining_bytes)
+                remaining_bytes -= sum(v.get("bytes", 0) for v in allv)
+                if cancelled():
+                    return None
                 for lv in (allv or []):
                     measure["ramp"].append({
                         "tag": m["tag"], "nconn": lv.get("nconn"),
@@ -2756,109 +2618,21 @@ def run_flow(a):
                         or (b["MBps"] > best_sp * 0.85 and b["cv"] < best_cv * 0.75)):
                     best_m, best_n, best_sp, best_cv = m, b["nconn"], b["MBps"], b["cv"]
         if not best_m:
-            fb = min(128, max(1, a.max_conns))
-            log(c("调优失败, 回退 %d 连接 (受 --max-conns=%d 约束)" % (fb, a.max_conns), C_WARN))
+            fb = min(4, max_conns)
+            log(c("调优未得到有效结果，回退到 %d 个连接" % fb, C_WARN))
             best_m, best_n = cands[0][0], fb
         else:
             log("  %s 最优: %s @ %d 连接 → %.2f MB/s (抖动 CV %.1f%%)"
                 % (c("★", C_WARN), best_m["tag"], best_n, best_sp, best_cv))
-            cache[best_m["host"]] = {"conns": best_n, "MBps": round(best_sp, 2),
-                                     "cv": round(best_cv, 1), "ts": time.time()}
-            save_tune(cache)
-    measure["size"] = int(size)
-    measure["chosen"] = {
-        "tag": best_m.get("tag") if hasattr(best_m, "get") else None,
-        "conns": int(best_n),
-        "MBps": round(float(best_sp or 0), 2),
-        "cv": (round(float(best_cv), 1) if best_cv not in (None, 999) else None),
-    }
+            if not cached_hit and not a.probe:
+                cache[best_m["host"]] = {"conns": best_n, "MBps": round(best_sp, 2),
+                                         "cv": round(best_cv, 1), "ts": time.time()}
+                save_tune(cache)
+    measure["chosen"] = {"tag": best_m["tag"], "conns": best_n,
+                         "MBps": round(best_sp, 2) if best_sp else None,
+                         "cv": round(best_cv, 1) if best_cv not in (None, 999) else None}
     m_emit()
-    print()
-
-    if a.probe:
-        # 仅测速也要把结果送出去 —— 这正是"导出测速数据"最主要的使用场景
-        m_emit()
-        log("仅测速模式, 结束")
-        return 0
-
-    # 调优阶段结束 → 进下载前最后一道取消检查 (此后由 Downloader.stop 接管)
-    if cancelled():
-        if prealloc:
-            try:
-                prealloc.cancel()
-            except Exception:
-                pass
-        return bail()
-
-    # ── 3. 组装下载线路 ──
-    if a.multi and len(alive) > 1:
-        # 只纳入 ✓/△ 的线路。实测把 ⚠ 的 bn 一起聚合时:
-        #   12 次连接失败, 尾部 91.8%→100% 硬拖 60 秒, 总耗时 1:33
-        #   比单走 cdnorg 的 0:49 还慢一倍 —— 差线路会把整体拖下水。
-        good = [m for m, _ in alive if m.get("quality") in ("✓", "△")]
-        if len(good) < 2:
-            good = [m for m, _ in alive][:1]
-            log(c("可用线路不足, 退化为单线: %s" % good[0]["tag"], C_WARN))
-        plan, each = [], max(16, best_n // len(good))
-        for m in good:
-            for _ in range(each):
-                plan.append(m)
-        alt = []
-        log(c("④ 多线路聚合: %d 条线 × %d 连接 = %d (%s)"
-              % (len(good), each, len(plan), " + ".join(m["tag"] for m in good)), C_DIM))
-    else:
-        plan = [best_m] * best_n
-        # --single 明确要求"只用一条线", 因此同时关掉退化切换
-        alt = [] if (a.no_failover or a.single) else [m for m, _ in alive if m["tag"] != best_m["tag"]]
-        log(c("④ 主线路: %s @ %d 连接" % (best_m["tag"], best_n), C_DIM))
-        if alt:
-            log("   备用线路(退化时自动顶上): %s"
-                % ", ".join("%s" % m["tag"] for m in alt))
-    print()
-
-    # ── 4. 下载 ──
-    limiter = RateLimiter(a.limit * MB) if a.limit > 0 else None
-    if limiter is not None:
-        log("限速: %.2f MB/s (全局生效, 所有连接共享一个令牌桶)" % a.limit)
-    d = Downloader(plan, info["path"], out, size, chunk=a.chunk_mb * MB, alt=alt,
-                   prealloc=prealloc, limiter=limiter)
-    emit("attach", d)      # 交给 GUI, 此后 pause/resume/cancel 才有对象可控
-    stage("download", "下载", 3)
-    ok = d.run()
-    if not ok:
-        return 1
-
-    # ── 5. 校验 ──
-    eh = embedded_hash(info["file"])
-    if eh and not a.no_verify:
-        print()
-        stage("verify", "完整性校验", 4)
-        log(c("⑤ 完整性校验 (文件名内嵌 MD5 前缀)", C_DIM))
-        _, good = verify_md5(out, eh)
-        if not good:
-            return 2
-    elif not eh:
-        log(c("文件名中未发现内嵌 MD5, 跳过校验 (可用 --no-verify 忽略此提示)", C_WARN))
-
-    # ★ 校验通过后删掉断点文件。
-    #   留着它的坏处 (实测踩到): 位图是全满的, 于是"文件被改坏 → 重跑"时
-    #   Downloader.load_state() 恢复出"全部已完成", 一个分片都不下, 最后又报
-    #   校验失败 —— 用户重跑多少次都修不好, 只能手动去删两个文件。
-    #   删掉之后重跑会走"检测到同名文件已存在 → 校验 → 通过就跳过"这条路:
-    #   文件没坏就直接秒过, 坏了就重下整份。两条路都是对的。
-    #   --no-verify 时不删: 那种情况下断点是唯一的正确性依据。
-    if eh and not a.no_verify:
-        try:
-            _sf = state_path(out)
-            if os.path.exists(_sf):
-                os.remove(_sf)
-                log("   断点文件已清理 (下载已完成并通过校验)")
-        except Exception:
-            pass
-
-    print()
-    log(c("全部完成 ✅", C_OK))
-    return 0
+    return best_m, best_n
 
 
 def main():
@@ -2871,6 +2645,13 @@ def main():
         COLOR = False
         C_OK = C_BAD = C_WARN = C_DIM = C_END = ""
 
+    if not IS_WIN:
+        import signal
+
+        def terminate(signum, frame):
+            raise KeyboardInterrupt()
+
+        signal.signal(signal.SIGTERM, terminate)
     if a.selftest:
         return selftest()
     if not a.url:
@@ -2923,7 +2704,8 @@ class MiromEngine(threading.Thread):
         self.on_measure = None   # fn(dict)  探测/基准/爬坡的结构化结果
 
         # 合成一个与 build_parser() 同字段的 Namespace, 直接喂给 run_flow
-        d = build_parser().parse_args([url, "-o", outdir])
+        d = build_parser().parse_args([])
+        d.url, d.outdir = url, outdir
         d.conns = conns
         d.limit = limit_mbps
         d.proxy = proxy
@@ -2957,17 +2739,13 @@ class MiromEngine(threading.Thread):
 
     # ---- 线程体 ----
     def run(self):
-        prev = dict(HOOKS)
-        HOOKS["log"] = self._h_log
-        HOOKS["stage"] = self._h_stage
-        HOOKS["meta"] = self._h_meta
-        HOOKS["progress"] = self._h_prog
-        HOOKS["attach"] = self.attach
-        HOOKS["cancelled"] = self.is_cancelled
-        HOOKS["measure"] = self._h_measure
+        hooks = dict(log=self._h_log, stage=self._h_stage, meta=self._h_meta,
+                     progress=self._h_prog, attach=self.attach, cancelled=self.is_cancelled,
+                     measure=self._h_measure)
         try:
-            rc = run_flow(self.args)
-            self.result = {"code": rc, "ok": rc == 0}
+            result = {}
+            rc = run_flow(self.args, hooks, result)
+            self.result = dict(result, code=rc, ok=rc == 0, cancelled=rc == 130)
             if self.on_done:
                 self.on_done(self.result)
         except SystemExit as e:                       # 参数类错误
@@ -2979,14 +2757,8 @@ class MiromEngine(threading.Thread):
             if self.on_error:
                 self.on_error("%s: %s\n%s" % (type(e).__name__, e, traceback.format_exc()))
         finally:
-            HOOKS.update(prev)
-            # 任务结束就主动放锁, 而不是拖到进程退出 —— 否则同一 GUI 会话里
-            # 第二次下载会看到自己留下的锁文件 (即便可重入也已无意义)。
-            try:
-                if CURRENT_LOCK:
-                    release_lock(CURRENT_LOCK)
-            except Exception:
-                pass
+            with self._lock:
+                self._dl = None
 
     # ---- 回调桥接 ----
     def _h_log(self, s):
@@ -3029,20 +2801,22 @@ class MiromEngine(threading.Thread):
     def attach(self, dl):
         with self._lock:
             self._dl = dl
+            if self._abort.is_set():
+                dl.cancel()
 
     # ---- UI 控制 ----
     def pause(self):
         with self._lock:
-            if self._dl:
+            if self._dl and not self._dl.stop.is_set():
                 self._dl.pause()
-                return True
+                return self._dl.is_paused()
         return False
 
     def resume(self):
         with self._lock:
-            if self._dl:
+            if self._dl and self._dl.is_paused():
                 self._dl.resume()
-                return True
+                return not self._dl.is_paused()
         return False
 
     def cancel(self):

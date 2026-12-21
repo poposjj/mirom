@@ -29,6 +29,10 @@ from _console import force_utf8      # noqa: E402
 #   不处理的话第一句中文输出就崩 (CI 上真的炸过)。
 force_utf8()
 
+if __name__ == "__main__" and "--help" in sys.argv:
+    print("生成 mirom 应用图标")
+    sys.exit(0)
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt, QRect  # noqa: E402

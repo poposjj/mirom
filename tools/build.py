@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,8 @@ from _console import force_utf8      # noqa: E402
 #   不处理的话脚本第一句中文就 UnicodeEncodeError 崩掉 (CI 上就是这么炸的)。
 force_utf8()
 
-VERSION = "1.1.0"
+sys.path.insert(0, ROOT)
+from mirom import VERSION
 
 # 排掉用不到的 Qt 模块 —— 不排的话 dist 会从 156MB 涨到 600MB+。
 # ⚠ 绝对不要排 PySide6.QtOpenGL / QtOpenGLWidgets: pyqtgraph 的 PlotCurveItem
@@ -59,7 +61,11 @@ def run(cmd, **kw):
 
 
 def main():
-    args = sys.argv[1:]
+    import argparse
+    parser = argparse.ArgumentParser(description="打包 mirom")
+    parser.add_argument("--zip", action="store_true", help="打包后压缩目录")
+    parser.add_argument("--skip-logo", action="store_true", help="复用现有图标")
+    args = parser.parse_args()
     t0 = time.time()
 
     print("=" * 62)
@@ -67,7 +73,7 @@ def main():
     print("=" * 62)
 
     # 1) 图标
-    if "--skip-logo" not in args:
+    if not args.skip_logo:
         print("\n[1/4] 生成图标资源...")
         r = run([sys.executable, os.path.join("tools", "make_logo.py")])
         if r.returncode != 0:
@@ -136,8 +142,19 @@ def main():
         os.path.getsize(os.path.join(dp, f))
         for dp, _d, fs in os.walk(dist) for f in fs) / 1048576.0))
 
+    # 先运行冻结后的程序。只看资源和 PE 属性无法发现缺失的运行时依赖。
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", TEMP=tmp, TMP=tmp,
+                   HOME=tmp, USERPROFILE=tmp)
+        shot = os.path.join(tmp, "smoke.png")
+        for args_check in (["--selftest"], ["--shot", shot]):
+            subprocess.run([exe, *args_check], cwd=dist, env=env, timeout=90, check=True)
+        if not os.path.isfile(shot) or os.path.getsize(shot) < 1024:
+            raise SystemExit("打包后的界面未能渲染")
+        print("  EXE 自检与离屏渲染通过")
+
     # 5) 可选 zip
-    if "--zip" in args:
+    if args.zip:
         z = os.path.join(ROOT, "dist", "mirom-%s-win64.zip" % VERSION)
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             for dp, _d, fs in os.walk(dist):

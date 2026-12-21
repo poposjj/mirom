@@ -322,7 +322,7 @@ try:
     chk("副本名形如 xxx (1).zip", sa and "(1)" in sa, str(sa))
 
     # 7d 选择覆盖重下 / 跳过 / 取消
-    for code, want in ((G.CONFLICT_FORCE, "force"), (G.CONFLICT_SKIP, "go"),
+    for code, want in ((G.CONFLICT_FORCE, "force"), (G.CONFLICT_SKIP, "verify"),
                        (G.CONFLICT_CANCEL, "cancel")):
         SpyDlg.pick = code
         act, _ = w._resolve_conflict(URLX, probe=False)
@@ -502,7 +502,6 @@ print("=" * 72)
 # 这里守住每一处接线, 任何一处断了都会静默退化成"没图标", 很难发现。
 try:
     from PySide6.QtWidgets import QLabel
-    from PySide6.QtGui import QIcon
 
     ico = G.app_icon()
     chk("app_icon() 能加载", not ico.isNull(), "")
@@ -710,7 +709,7 @@ print("12. 公告栏")
 print("=" * 72)
 # 公告栏承担两件事: 给出第三方 ROM 站点入口, 以及说明本版相对上一版改了什么。
 try:
-    from PySide6.QtWidgets import QLabel as _QL, QFrame as _QF
+    from PySide6.QtWidgets import QLabel as _QL
 
     chk("ROM 站点地址非空", G.ROM_SITE.startswith("https://"), G.ROM_SITE)
     chk("站点地址指向 xiaomirom.com", "xiaomirom.com" in G.ROM_SITE, G.ROM_SITE)

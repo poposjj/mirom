@@ -8,7 +8,7 @@
 
 用法:
   set GH_TOKEN=github_pat_xxx
-  python tools/release_github.py            # 打包并发布 v1.1.0
+  python tools/release_github.py            # 打包并发布 v2.0.0
   python tools/release_github.py --no-upload  # 只压 zip, 不上传
 """
 import json
@@ -28,7 +28,9 @@ force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist", "mirom")
 REPO = "poposjj/mirom"
-TAG = "v1.1.0"
+sys.path.insert(0, ROOT)
+from mirom import VERSION
+TAG = "v" + VERSION
 API = "https://api.github.com"
 
 
@@ -122,59 +124,31 @@ def main():
     import urllib.parse                    # noqa: F401  (upload_asset 里用到)
     globals()["urllib"].parse = urllib.parse
 
+    if "--help" in sys.argv:
+        print(__doc__)
+        return 0
     zip_path = make_zip()
     if "--no-upload" in sys.argv:
         print("\n  [--no-upload] 已生成: %s" % zip_path)
         return 0
 
     print("\n  创建 Release %s ..." % TAG)
-    body = """## mirom 1.1.0  ·  by poposjj
+    body = """## mirom %s
 
-小米 ROM 官方下载加速器 —— 把官网 1 MB/s 的龟速下载变成 **100 MB/s**。
+- 支持 HyperOS 完整包、增量包和线刷包的 MD5 前缀，也可输入完整的 32 位 MD5。
+- 修正同名文件处理、续传、校验失败重试、手动并发和低速限流。
+- 探测与写入均校验返回范围。小包减少重复测速。
+- 同步菜单、按钮和快捷键状态，区分测速、下载、校验和取消结果。
 
-### 这个版本能做什么
+Windows 64 位用户请解压整个 mirom-%s-win64.zip，保留 _internal 文件夹。
+请粘贴公开的 ROM 文件直链。实际速度取决于线路、服务器响应和本地磁盘。
 
-- **自动识别劣质节点**：`bigota` / `hugeota` 会返回正常的 `206` 响应，实际却被限速到 ~16 KB/s。普通下载工具会被骗进去然后卡死
-- **高并发分片 + 工作窃取**：数百条连接抢同一个共享分片队列，快的多干活
-- **尾部防塌陷**：检测到并行度塌陷时让位重排 + 补备用线路
-- **断点续传**：随时中断，重开自动接着下
-- **MD5 校验**：从文件名内嵌的哈希前缀比对，确认文件完整
-- **按盘型自适应**：自动区分固态 / 机械 / 网络盘 / 可移动介质
-
-### 下载哪个
-
-| 文件 | 说明 |
-|---|---|
-| `mirom-1.1.0-win64.zip` | **Windows 10/11 64 位，解压即用，免安装** |
-
-> ⚠️ 解压后必须**整个文件夹一起用**，不能只拷 `mirom.exe` —— 同级 `_internal` 目录里是运行库。
-
-### 怎么用
-
-1. 解压，双击 `mirom.exe`
-2. 把小米 ROM 下载链接粘到最上面的输入框
-3. 点「开始下载」
-
-第一次用建议先点「**仅测速**」，它只探测节点速度、不写任何文件。
-
-### 实测成绩（千兆网络）
-
-| 机型 | 大小 | 耗时 | 平均速度 |
-|---|---|---|---|
-| marble | 6.898 GB | 1:39 | 71 MB/s |
-| renoir | 5.795 GB | 1:30 | 65 MB/s |
-| davinci | 2.380 GB | 0:42 | 57 MB/s |
-
-全部通过文件名内嵌 MD5 校验。
-
----
-
-完整使用教程与实现思路见 [README](https://github.com/poposjj/mirom#readme)。
-"""
+[使用说明](https://github.com/poposjj/mirom#readme)
+""" % (VERSION, VERSION)
     try:
         rel = call("POST", "/repos/%s/releases" % REPO, {
             "tag_name": TAG,
-            "name": "mirom 1.1.0  by poposjj",
+            "name": "mirom %s  by poposjj" % VERSION,
             "body": body,
             "draft": False,
             "prerelease": False,

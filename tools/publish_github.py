@@ -63,6 +63,7 @@ FILES = [
     "tests/test_edge.py",
     "tests/test_settings.py",
     "tests/test_gui_buttons.py",
+    "tests/test_download.py",
     "tools/打包.bat",
     "tools/_console.py",
     "tools/build.py",
@@ -130,7 +131,7 @@ def main():
     print("=" * 62)
 
     # 1) 确认身份
-    me = call("GET", "/user")
+    me = {} if dry else call("GET", "/user")
     owner = me.get("login") or OWNER_FALLBACK
     print("  账号    : %s" % owner)
     print("  仓库    : %s/%s  (%s)" % (owner, repo, "私有" if private else "公开"))
@@ -207,22 +208,15 @@ def main():
         tree.append({"path": rel, "mode": "100644", "type": "blob", "sha": b["sha"]})
         print("    %-28s -> %s" % (rel, b["sha"][:10]))
 
-    # 5) 拼 tree
-    t = call("POST", "/repos/%s/%s/git/trees" % (owner, repo), {"tree": tree})
-
-    # 6) 建提交 (有父提交就接上, 没有就是初始提交)
-    parents = []
-    try:
-        ref = call("GET", "/repos/%s/%s/git/ref/heads/main" % (owner, repo))
-        parents = [ref["object"]["sha"]]
-        print("\n  发现已有 main 分支, 追加提交")
-    except RuntimeError:
-        print("\n  main 分支还不存在, 这是初始提交")
-    cbody = {"message": "mirom 1.0.0  by poposjj\n\n"
-                        "小米 ROM 官方下载加速器。\n"
-                        "自动识别被限速到 16KB/s 的 bigota/hugeota 节点, 高并发分片把\n"
-                        "小米官网 1MB/s 的下载提升到 100MB/s 以上, 并做 MD5 完整性校验。",
-             "tree": t["sha"]}
+    # 使用现有文件树作为基底，保留清单以外的仓库文件。
+    ref = call("GET", "/repos/%s/%s/git/ref/heads/main" % (owner, repo))
+    parents = [ref["object"]["sha"]]
+    parent = call("GET", "/repos/%s/%s/git/commits/%s" % (owner, repo, parents[0]))
+    t = call("POST", "/repos/%s/%s/git/trees" % (owner, repo),
+             {"tree": tree, "base_tree": parent["tree"]["sha"]})
+    sys.path.insert(0, ROOT)
+    from mirom import VERSION
+    cbody = {"message": "mirom %s  by poposjj" % VERSION, "tree": t["sha"]}
     if parents:
         cbody["parents"] = parents
     c = call("POST", "/repos/%s/%s/git/commits" % (owner, repo), cbody)

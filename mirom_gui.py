@@ -10,6 +10,8 @@ mirom GUI —— 小米 ROM 下载加速器 (PySide6 + PySide6-Fluent-Widgets + 
   python mirom_gui.py --shot x.png 渲染一张截图后退出 (自动用假数据填充)
 """
 import json
+from bisect import bisect_left
+import math
 import os
 import sys
 import tempfile
@@ -18,26 +20,25 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import Qt, QTimer, QSize, QPointF, QObject, Signal, Slot
-from PySide6.QtGui import (QColor, QFont, QPainter, QPen, QBrush, QLinearGradient,
-                           QPalette, QTextCursor)
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, Slot
+from PySide6.QtGui import (QColor, QPalette, QTextCursor)
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-    QFrame, QSizePolicy, QMainWindow, QMenuBar, QMenu, QStatusBar, QTextEdit,
+    QFrame, QSizePolicy, QMainWindow, QStatusBar, QTextEdit,
     QFileDialog, QDialog, QCheckBox, QSpinBox, QDoubleSpinBox, QDialogButtonBox,
     QFormLayout, QLineEdit, QPushButton,
 )
 import pyqtgraph as pg
 
 from qfluentwidgets import (
-    FluentWindow, NavigationItemPosition, setTheme, Theme, setThemeColor,
+    setTheme, Theme, setThemeColor,
     PushButton, PrimaryPushButton, TransparentPushButton, LineEdit,
-    CardWidget, ProgressBar, BodyLabel, TitleLabel, SubtitleLabel, CaptionLabel,
+    CardWidget, ProgressBar, BodyLabel, CaptionLabel,
     StrongBodyLabel, SegmentedWidget, TransparentToolButton, FluentIcon as FIF,
-    ScrollArea, isDarkTheme, ToolButton, InfoBar, InfoBarPosition, MessageBox,
+    InfoBar, InfoBarPosition, MessageBox,
 )
 
-from mirom import MiromEngine, VERSION as ENGINE_VERSION, AUTHOR, BYLINE
+from mirom import MiromEngine, VERSION as ENGINE_VERSION, BYLINE
 
 # ═══════════════════════════ 设计令牌 (与引擎能力一一对应) ═══════════════════════════
 APP_NAME = "mirom"
@@ -79,29 +80,25 @@ WIN_W, WIN_H = 1280, 860
 ROM_SITE = "https://xiaomirom.com/"
 ROM_SITE_NAME = "小米 ROM 下载站"
 ANNOUNCE_ITEMS = [
-    "打包运行时，「未定义名」静态检查无法读取源码。此前该段落只输出一行标题，"
-    "不显示任何内容也不说明原因，容易被误认为自检异常。现在会逐项标注"
-    "跳过状态与原因。",
-    "自检结束时新增计数汇总：通过 / 跳过 / 失败三项分别列出。"
-    "在此之前只有「全部通过」四个字，无法判断一共执行了多少项、是否有项目未执行。",
-    "界面侧的自检结果改为读取结构化数据。原实现以匹配 “PASS” 字样统计项数，"
-    "检查名称或详情中出现同样字样时会多算，且无法区分跳过项。",
+    "支持 HyperOS 完整包、增量包和线刷包的新文件名。只需粘贴 ROM 文件直链。",
+    "修复同名文件跳过、断点恢复和校验失败重试。测速与下载分别显示结果。",
+    "小包和限速任务减少预测速，分片写入前检查响应范围。"
 ]
 
-C_PRIMARY      = "#0067C0"
-C_PRIMARY_LT   = "#4CA3E8"
+C_PRIMARY      = "#1677CF"
+C_PRIMARY_LT   = "#69B9FF"
 C_GREEN        = "#39D353"
 C_ORANGE       = "#F59E0B"
 C_RED          = "#F85149"
 C_CYAN         = "#2DD4BF"
-C_GRAY         = "#8B949E"
-DARK_BG        = "#1B1B1F"      # 窗口底色 (必须显式刷进 QPalette, 见 MainWindow.__init__)
-CARD_BG        = "#27272A"      # 卡片/图表底色
-TXT            = "#E6E6E6"      # 主文字色
+C_GRAY         = "#A4B1C3"
+DARK_BG        = "#11161E"      # 窗口底色 (必须显式刷进 QPalette, 见 MainWindow.__init__)
+CARD_BG        = "#1A212C"      # 卡片/图表底色
+TXT            = "#EBF1F9"      # 主文字色
 
 # 各 CDN 线路在图上的固定配色 (图例/曲线/表格共用, 保证视觉一致)
 LINE_COLORS = {"cdnorg": C_CYAN, "aliyun": C_ORANGE, "bn": C_GRAY,
-               "bigota": "#4B5563", "hugeota": "#4B5563"}
+               "bigota": "#BB97FA", "hugeota": "#EA8EB1"}
 
 STAGES = [("probe", "探测节点"), ("tune", "并发调优"),
           ("download", "下载"), ("verify", "完整性校验")]
@@ -263,14 +260,20 @@ def load_settings():
         v = raw[k]
         try:
             if isinstance(dv, bool):
-                s[k] = bool(v)
+                if isinstance(v, bool) or (type(v) is int and v in (0, 1)):
+                    s[k] = bool(v)
+                elif isinstance(v, str) and v.lower() in ("true", "false", "0", "1"):
+                    s[k] = v.lower() in ("true", "1")
             elif isinstance(dv, int):
                 s[k] = int(v)
             elif isinstance(dv, float):
-                s[k] = float(v)
+                value = float(v)
+                if math.isfinite(value):
+                    s[k] = value
             elif isinstance(dv, str):
-                s[k] = str(v)
-        except (TypeError, ValueError):
+                if isinstance(v, str):
+                    s[k] = v
+        except (TypeError, ValueError, OverflowError):
             pass                      # 这一项用默认值, 不影响其它项
     # 夹到合法范围, 免得配置文件里写个 -1 把引擎搞出未定义行为
     s["conns"] = max(0, min(int(s["conns"]), 4096))
@@ -296,7 +299,7 @@ def chip_qss(col, alpha=0.18, text=None):
     生成"胶囊"样式。
     ⚠ 千万不要用 col + "2E" 拼 8 位十六进制! 实测踩过:
       CSS 是 #RRGGBBAA (alpha 在后), 而 Qt 的样式表按 #AARRGGBB 解析 (alpha 在前)。
-      于是 "#4CA3E82E" 被当成 "alpha=0x4C 的 #A3E82E 绿色" —— 图例里
+      于是 "#69B9FF2E" 被当成 "alpha=0x4C 的 #A3E82E 绿色" —— 图例里
       "总速度"变成绿底、aliyun 变成红底红字几乎看不见。必须用 rgba()。
     """
     try:
@@ -338,8 +341,7 @@ class SpeedChart(CardWidget):
       lines  -> 各 CDN 线路瞬时速度 (细线, 可勾选)
       events -> 线路切换/重排等事件 (竖向虚线 + 标签)
     """
-    MAXPTS = 600          # 60 秒窗口 @ 2 点/秒; 全程模式最多 600 点
-
+    # 保留整个任务的时序供导出，滚动视图只取当前窗口。
     def __init__(self, parent=None):
         super().__init__(parent)
         self.ts, self.tot = [], []
@@ -357,7 +359,7 @@ class SpeedChart(CardWidget):
         # ── 顶部: 标题 + 浮层指标 + 控件 ──
         top = QHBoxLayout()
         top.setSpacing(10)
-        self.lab_title = StrongBodyLabel("实时速度")
+        self.lab_title = StrongBodyLabel("传输速度")
         top.addWidget(self.lab_title)
         top.addSpacing(6)
         self.lab_live = QLabel("0.0 MB/s")
@@ -407,16 +409,15 @@ class SpeedChart(CardWidget):
 
         # 主曲线: 粗线 + 渐变填充
         self.curve_total = self.pw.plot(pen=pg.mkPen(C_PRIMARY_LT, width=2.5))
-        self.fill = pg.FillBetweenItem(self.curve_total,
-                                       self.pw.plot(pen=None), brush=pg.mkBrush(76, 163, 232, 60))
-        self.pw.addItem(self.fill)
         self.curve_zero = self.pw.plot(pen=None)
+        self.fill = pg.FillBetweenItem(self.curve_total, self.curve_zero, brush=pg.mkBrush(76, 163, 232, 60))
+        self.pw.addItem(self.fill)
         self.per_curves = {}
         # 平均速度参考线
         self.avg_line = pg.InfiniteLine(angle=0, pen=pg.mkPen("#FFFFFF", width=1,
                                                               style=Qt.DashLine))
         self.pw.addItem(self.avg_line)
-        self._ev_lines, self._ev_labels = [], []
+        self._ev_lines = []
         # 空图时也要有个合理的坐标系, 否则 pyqtgraph 默认 -400~400 很难看
         self.pw.setYRange(0, 150, padding=0)
         self.pw.setXRange(0, 60, padding=0)
@@ -430,6 +431,8 @@ class SpeedChart(CardWidget):
                                ("cdnorg", "cdnorg", LINE_COLORS["cdnorg"]),
                                ("aliyun", "aliyun", LINE_COLORS["aliyun"]),
                                ("bn", "bn", LINE_COLORS["bn"]),
+                               ("bigota", "bigota", LINE_COLORS["bigota"]),
+                               ("hugeota", "hugeota", LINE_COLORS["hugeota"]),
                                ("__avg__", "均值线", "#C9D1D9")):
             lb = QLabel("  %s  " % name)
             lb.setCursor(Qt.PointingHandCursor)
@@ -443,9 +446,9 @@ class SpeedChart(CardWidget):
 
     # ---- 演示波形 (仅用于 --shot 自检, 让空壳也能看出图表长什么样) ----
     def push_demo(self):
-        import math, random
-        random.seed(7)
-        ev_at = {int(240 * 0.62): "⚠ 并行度塌陷", int(240 * 0.64): "⚠ 追加 aliyun ×64"}
+        from random import Random
+        rng = Random(7)
+        ev_at = {int(240 * 0.62): "并发下降", int(240 * 0.64): "追加 aliyun ×64"}
         for i in range(240):
             t = i * 0.5
             pct = i / 240.0
@@ -457,7 +460,7 @@ class SpeedChart(CardWidget):
                 base = 45 * (1 - (pct - 0.94) / 0.06) + 3
             else:
                 base = 100 + 12 * math.sin(i / 7.0)
-            tot = max(0.0, base + random.uniform(-9, 11))
+            tot = max(0.0, base + rng.uniform(-9, 11))
             cdn = max(0.0, tot * (0.985 if pct < 0.60 else 0.62))
             ali = max(0.0, tot - cdn) if pct >= 0.60 else max(0.0, tot * 0.015)
             self.push({"elapsed": t, "speed": tot,
@@ -467,16 +470,18 @@ class SpeedChart(CardWidget):
 
     def _on_window(self, k):
         self.window_sec = None if k == "all" else int(k)
+        if not self.frozen:
+            self._redraw()
 
     def _toggle_freeze(self):
         self.frozen = not self.frozen
         self.btn_freeze.setIcon(FIF.PLAY if self.frozen else FIF.PAUSE)
-        self.btn_freeze.setToolTip("继续" if self.frozen else "冻结图表")
+        self.btn_freeze.setToolTip("继续刷新" if self.frozen else "冻结图表（仍记录测速数据）")
+        if not self.frozen:
+            self._redraw()
 
     def push(self, d):
         """接收一个引擎进度包"""
-        if self.frozen:
-            return
         t = d.get("elapsed", 0.0)
         self.ts.append(t)
         self.tot.append(d.get("speed", 0.0))
@@ -489,10 +494,9 @@ class SpeedChart(CardWidget):
         for tag in self.per:
             while len(self.per[tag]) < len(self.ts):
                 self.per[tag].append(0.0)
-        for arr in (self.ts, self.tot, *self.per.values()):
-            if len(arr) > self.MAXPTS:
-                del arr[:len(arr) - self.MAXPTS]
-        self._redraw()
+        self.peak = max(self.peak, self.tot[-1])
+        if not self.frozen:
+            self._redraw()
 
     def mark_event(self, text):
         """在曲线上打一条竖线 + 标签。用来标注'让位重排/追加线路'这类事件 ——
@@ -507,7 +511,7 @@ class SpeedChart(CardWidget):
         t = self.ts[-1]
         span = (self.window_sec or 60) / 8.0
         lvl = sum(1 for et, _ in self.events[-3:] if abs(t - et) < span)
-        ypos = max(0.25, 0.90 - 0.15 * lvl)
+        ypos = max(0.20, 0.75 - 0.17 * lvl)
         self.events.append((t, text))
         line = pg.InfiniteLine(
             pos=t, angle=90,
@@ -517,11 +521,11 @@ class SpeedChart(CardWidget):
                        "fill": pg.mkBrush(58, 42, 12, 235),
                        "anchors": [(0.0, 1.0), (0.0, 1.0)]})
         self.pw.addItem(line)
+        line.setVisible(not self.frozen)
         self._ev_lines.append(line)
         if len(self._ev_lines) > 20:
             old = self._ev_lines.pop(0)
             self.pw.removeItem(old)
-            self.events.pop(0)
 
     def _toggle_series(self, tag):
         ent = self._legend.get(tag)
@@ -550,16 +554,13 @@ class SpeedChart(CardWidget):
             return
         t_end = self.ts[-1]
         t0 = 0.0 if self.window_sec is None else max(0.0, t_end - self.window_sec)
-        idx = 0
-        while idx < len(self.ts) and self.ts[idx] < t0:
-            idx += 1
+        idx = bisect_left(self.ts, t0)
         xs = self.ts[idx:]
         ys = self.tot[idx:]
         if not xs:
             return
         self.curve_total.setData(xs, ys)
         self.curve_zero.setData([xs[0], xs[-1]], [0, 0])
-        self.fill.setCurves(self.curve_total, self.curve_zero)
 
         # 分线
         for tag, arr in self.per.items():
@@ -570,7 +571,7 @@ class SpeedChart(CardWidget):
             self.per_curves[tag].setVisible(self._legend.get(tag, [None, True, None])[1])
 
         # 事件竖线: 滚出窗口的就隐藏, 免得越积越多
-        for (et, _), ln in zip(self.events, self._ev_lines):
+        for (et, _), ln in zip(self.events[-len(self._ev_lines):], self._ev_lines):
             ln.setVisible(et >= t0)
 
         # Y 轴自适应 (留 15% 余量)
@@ -580,7 +581,6 @@ class SpeedChart(CardWidget):
 
         cur = ys[-1]
         self.avg = sum(ys) / len(ys)
-        self.peak = max(self.peak, max(ys))
         self.avg_line.setValue(self.avg)
         self.lab_live.setText("%.1f MB/s" % cur)
         cv = 0.0
@@ -592,11 +592,14 @@ class SpeedChart(CardWidget):
 
     def reset(self):
         self.ts, self.tot, self.per, self.events = [], [], {}, []
-        self.peak = 0.0
+        if self.frozen:
+            self._toggle_freeze()
+        self.avg = self.peak = 0.0
+        self.avg_line.setValue(0)
         self.curve_total.setData([], [])
         self.curve_zero.setData([], [])
         for c in self.per_curves.values():
-            c.setData([], [])
+            self.pw.removeItem(c)
         self.per_curves.clear()
         for ln in self._ev_lines:
             self.pw.removeItem(ln)
@@ -609,23 +612,19 @@ class SpeedChart(CardWidget):
 
 # ═══════════════════════════ ② 镜像徽章 ═══════════════════════════
 class MirrorBadge(QLabel):
-    """一个 CDN 节点的小胶囊: 状态点 + 域名 + 质量标记"""
-    STYLE = {
-        "✓": ("rgba(57,211,83,0.16)",  "#7EE787", C_GREEN,  "首选"),
-        "△": ("rgba(245,158,11,0.16)", "#F0B429", C_ORANGE, "较快"),
-        "⚠": ("rgba(148,163,184,0.14)","#9CA3AF", C_GRAY,   "不稳"),
-        "?": ("rgba(148,163,184,0.14)","#9CA3AF", C_GRAY,   "未知"),
-    }
+    """显示本次实测的可用性和最终选择。"""
 
-    def __init__(self, tag, quality, note="", enabled=True, picked=False, parent=None):
+    def __init__(self, tag, note="", enabled=True, picked=False, parent=None):
         super().__init__(parent)
-        bg, fg, dot, word = self.STYLE.get(quality, self.STYLE["?"])
-        mark = "✗ 假206挂死" if not enabled else "%s %s" % (quality, word)
+        bg, fg, mark = ("rgba(57,211,83,0.16)", "#7EE787", "已选") if picked else (
+            "rgba(72,159,255,0.12)", "#9DCEFF", "可用")
+        if not enabled:
+            mark = "未使用"
         self.setText("  ●  %s   %s  " % (tag, mark))
         self.setToolTip(note or tag)
         if not enabled:
             self.setStyleSheet(
-                "QLabel{background:rgba(120,120,120,0.10);color:rgba(160,160,160,0.55);"
+                "QLabel{background:rgba(120,120,120,0.10);color:#A6ABB3;"
                 "border:1px solid rgba(120,120,120,0.18);border-radius:11px;"
                 "padding:1px 8px;font-size:11px;}")
         else:
@@ -634,8 +633,6 @@ class MirrorBadge(QLabel):
                 "QLabel{background:%s;color:%s;border:%s;border-radius:11px;"
                 "padding:1px 8px;font-size:11px;}" % (bg, fg, border))
         self.setFixedHeight(23)
-        if not enabled:
-            self.setCursor(Qt.ForbiddenCursor)
 
 
 # ═══════════════════════════ ③ 阶段指示器 ═══════════════════════════
@@ -666,12 +663,13 @@ class StageIndicator(QWidget):
                 bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
                 self.bars.append(bar)
                 lay.addWidget(bar)
-        self.set_stage(0)
+        self.set_stage(-1)
 
-    def set_stage(self, idx, done_all=False):
+    def set_stage(self, idx, done_all=False, completed=None):
         self.cur = idx
         for i, (d, lb) in enumerate(zip(self.dots, self.labs)):
-            if done_all or i < idx:
+            finished = i in completed if completed is not None else done_all or i < idx
+            if finished:
                 d.setText("✓")
                 d.setStyleSheet("QLabel{background:%s;color:#0B1220;border-radius:11px;"
                                 "font-weight:bold;font-size:12px;}" % C_PRIMARY_LT)
@@ -827,8 +825,8 @@ class SettingsDialog(QDialog):
         # ---- 限速 ----
         self.sp_limit = QDoubleSpinBox()
         self.sp_limit.setRange(0.0, 10000.0)
-        self.sp_limit.setDecimals(1)
-        self.sp_limit.setSingleStep(1.0)
+        self.sp_limit.setDecimals(2)
+        self.sp_limit.setSingleStep(0.25)
         self.sp_limit.setValue(float(self._cur.get("limit_mbps", 0.0)))
         self.sp_limit.setSuffix(" MB/s")
         self.sp_limit.setToolTip("0 = 不限速。限制的是【总带宽】, 所有连接共享。")
@@ -836,11 +834,11 @@ class SettingsDialog(QDialog):
 
         # ---- 代理 ----
         self.ed_proxy = QLineEdit(self._cur.get("proxy", ""))
-        self.ed_proxy.setPlaceholderText("留空 = 不用代理。例: http://127.0.0.1:7890")
+        self.ed_proxy.setPlaceholderText("留空沿用环境变量，例 http://127.0.0.1:7890")
         form.addRow("HTTP 代理", self.ed_proxy)
 
         # ---- 开关们 ----
-        self.ck_multi = QCheckBox("多线路聚合（把多条 CDN 线路的带宽加起来，通常更快）")
+        self.ck_multi = QCheckBox("多线路聚合（共享连接上限，实际效果因网络而异）")
         self.ck_multi.setChecked(bool(self._cur.get("multi", False)))
         form.addRow("", self.ck_multi)
 
@@ -905,9 +903,12 @@ class MainWindow(QMainWindow):
         #   现在优先用用户保存过的设置 (首次运行时 load_settings 返回默认值)。
         self.cfg = load_settings()
         self.outdir = self.cfg["outdir"]
+        self._refresh_folder()
         self.eng = None
-        # ⚠ 必须在 __init__ 就初始化: 没跑过任何任务时点「导出测试数据」会读它,
-        #   放到 _start 里赋值的话那条路径直接 AttributeError。
+        self._closing = False
+        self._cancelling = False
+        self._mirrors = []
+        self._stages_seen = set()
         self.measure = {}
         # None = 弹窗问用户; 非 None 时代表"非交互模式下的预设选择"。
         # 由 --test-download 之类的自动化入口设置 —— 那种场景没有人能点弹窗,
@@ -942,22 +943,29 @@ class MainWindow(QMainWindow):
                 self.setWindowIcon(_ic)
         except Exception:
             pass
-        self.resize(WIN_W, WIN_H)
-        self.setMinimumSize(1040, 720)
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(WIN_W, int(screen.width() * 0.95)), min(WIN_H, int(screen.height() * 0.92)))
+        self.setMinimumSize(920, 640)
 
         self._build_menubar()
 
         central = QWidget()
         central.setObjectName("central")
         # 用 objectName 限定作用域, 避免样式表往下污染子控件
-        self.setStyleSheet("#central{background:%s;}" % DARK_BG)
+        self.setStyleSheet(
+            "#central{background:%s;} QLabel{color:%s;}"
+            "QMenuBar,QMenu{background:%s;color:%s;}"
+            "QMenuBar::item:selected,QMenu::item:selected{background:#384351;}"
+            "QMenu::item:disabled{color:#88919b;}" % (DARK_BG, TXT, DARK_BG, TXT))
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(14, 10, 14, 6)
         root.setSpacing(10)
 
         root.addWidget(self._build_input())
-        root.addWidget(self._build_info())
+        self.info_card = self._build_info()
+        self.info_card.hide()
+        root.addWidget(self.info_card)
         root.addWidget(self._build_progress())
         self.chart = SpeedChart()
         root.addWidget(self.chart, 1)
@@ -979,11 +987,14 @@ class MainWindow(QMainWindow):
 
     # ═══════════════════ 引擎接线 ═══════════════════
     def _wire(self):
-        self.btn_go.clicked.connect(lambda: self._start(probe=False))
-        self.btn_probe.clicked.connect(lambda: self._start(probe=True))
-        self.btn_paste.clicked.connect(self._paste)
-        self.btn_pause.clicked.connect(self._toggle_pause)
-        self.btn_cancel.clicked.connect(self._cancel)
+        # 按钮、菜单和快捷键走同一组 QAction。
+        for button, key in ((self.btn_go, "start"), (self.btn_probe, "probe"),
+                            (self.btn_paste, "paste"), (self.btn_pause, "pause"),
+                            (self.btn_cancel, "cancel")):
+            action = self._commands[key]
+            button.clicked.connect(action.trigger)
+            action.changed.connect(lambda b=button, a=action: b.setEnabled(a.isEnabled()))
+            button.setEnabled(action.isEnabled())
 
     def _paste(self):
         cb = QApplication.clipboard().text().strip()
@@ -992,40 +1003,47 @@ class MainWindow(QMainWindow):
             InfoBar.success("已粘贴", cb[:72] + ("…" if len(cb) > 72 else ""),
                             duration=2200, position=InfoBarPosition.TOP_RIGHT, parent=self)
 
+    def _set_controls(self, running, can_pause=False, can_cancel=False):
+        self.ed_url.setReadOnly(running)
+        self.ed_url.setClearButtonEnabled(not running)
+        self.ed_md5.setReadOnly(running)
+        self.ed_md5.setClearButtonEnabled(not running)
+        for name, action in self._commands.items():
+            enabled = {"pause": can_pause, "cancel": can_cancel}.get(name, not running)
+            action.setEnabled(enabled and not self._cancelling)
+
     def _apply_idle(self):
-        self.btn_go.setEnabled(True)
-        self.btn_probe.setEnabled(True)
-        self.btn_pause.setEnabled(False)
-        self.btn_cancel.setEnabled(False)
-        self.btn_pause.setText("暂停")
-        self.btn_pause.setIcon(FIF.PAUSE)
+        self._cancelling = False
+        self._set_controls(False)
+        self._show_pause(False)
+        self.num_labels["speed"].setText("—")
+        self.num_labels["eta"].setText("—")
+        self.num_labels["conns"].setText("0")
+        self.lb_conns.setText("连接 0")
+        self.lb_net.setText("● 待机")
+        self._refresh_folder()
+        if self._closing:
+            QTimer.singleShot(50, self.close)
 
     def _apply_running(self, probe=False):
-        self.btn_go.setEnabled(False)
-        self.btn_probe.setEnabled(False)
-        self.btn_pause.setEnabled(not probe)
-        self.btn_cancel.setEnabled(True)
+        self._cancelling = False
+        self._set_controls(True, can_cancel=True)
+        self.lb_stage.setText("准备测速" if probe else "准备任务")
+        self.lb_net.setText("● 准备中")
+
+    def closeEvent(self, event):
+        if self.eng and self.eng.is_alive():
+            event.ignore()
+            if not self._closing:
+                self._closing = True
+                self._cancel()
+            QTimer.singleShot(250, self.close)
+            return
+        super().closeEvent(event)
 
     # ---------- 启动 ----------
     def _resolve_conflict(self, url, probe):
-        """
-        开工前检查目标文件是否已存在, 并让用户决定怎么办。
-
-        ★ 用户报的 bug: "如果下载文件夹有相同文件, 直接显示下载成功
-          而不是提醒之后创建副本下载"。
-          旧行为: 引擎发现同名文件 + MD5 通过, 直接 log 一句"无需重新下载"
-          然后返回 0 —— 界面上就是"下载完成"。用户以为工具坏了,
-          因为他明明是想再下一份。
-          现在: 先问, 再按选择走 —— 跳过 / 下载副本 / 覆盖重下。
-
-        ⚠ 有断点文件时【不算冲突】—— 那是续传, 直接放过。
-          这个判据在引擎里也踩过坑 (见 run_flow 里的注释), 不能在界面这层再踩一次。
-
-        返回 (action, save_as): action ∈ {"go", "force", "copy", "cancel"}
-        """
-        # 仅测速不写盘 → 没有"冲突"可言, 直接放过。
-        # 旧版这个 probe 参数只是收下不用, 全靠调用方记得先 if not probe —— 换个
-        # 调用点就会在纯测速时弹出一个毫无意义的"文件已存在"窗口。
+        """同名文件分别走只读校验、副本、强制重下或取消。"""
         if probe:
             return "go", None
         # 非交互模式 (--test-download 这类自动化入口): 没人能点弹窗。
@@ -1034,7 +1052,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "auto_conflict", None) is not None:
             return self.auto_conflict
         try:
-            from mirom import parse_url, state_path, unique_copy_path
+            from mirom import parse_url, state_path
             fname = parse_url(url)["file"]
         except Exception:
             return "go", None          # 解析不了就交给引擎去报错, 界面别抢答
@@ -1054,12 +1072,46 @@ class MainWindow(QMainWindow):
         if rc == CONFLICT_FORCE:
             return "force", None
         if rc == CONFLICT_SKIP:
-            return "go", None          # 交给引擎做"已有完整文件?"的校验
+            return "verify", None
         return "cancel", None
+
+    def _add_checksum(self, options):
+        import re
+        md5 = self.ed_md5.text().strip().lower()
+        if not md5:
+            return True
+        if re.fullmatch("[0-9a-f]{32}", md5):
+            options["md5"] = md5
+            return True
+        InfoBar.warning("MD5 格式有误", "请输入 32 位十六进制值，或清空此栏",
+                        duration=3000, position=InfoBarPosition.TOP_RIGHT, parent=self)
+        return False
+
+    def _reset_task(self, probe):
+        self.chart.reset()
+        self.measure = {}
+        self._mirrors = []
+        self._stages_seen = set()
+        self.info_card.hide()
+        self.set_mirrors([])
+        self._clear_log()
+        self.bar.setValue(0)
+        self.lb_pct.setText("0.0%")
+        self.lb_bytes.setText("—")
+        self.lb_disk.setText("磁盘 —")
+        self.lb_path.setText(self.outdir)
+        for label in (self.lb_dev, self.lb_rom_ver, self.lb_size, self.lb_md5):
+            label.setText("—")
+        for label in self.num_labels.values():
+            label.setText("—")
+        self.stages.set_stage(-1)
+        self.lb_md5_state.setText("仅测速" if probe else "待校验")
+        self.lb_md5_state.setStyleSheet("color:%s;" % C_GRAY)
 
     def _start(self, probe=False):
         url = self.ed_url.text().strip()
         if not url:
+            self.ed_url.setFocus()
             InfoBar.warning("缺少链接", "请先粘贴一个小米 ROM 下载链接",
                             duration=2500, position=InfoBarPosition.TOP_RIGHT, parent=self)
             return
@@ -1068,57 +1120,24 @@ class MainWindow(QMainWindow):
                             duration=2500, position=InfoBarPosition.TOP_RIGHT, parent=self)
             return
 
-        # 同名文件冲突 —— 先问清楚再动手 (仅测速不写盘, 不必问)
-        save_as, force = None, False
-        if not probe:
-            act, save_as = self._resolve_conflict(url, probe)
-            if act == "cancel":
-                self._append_log("[%s] 已取消 (目标文件已存在)" % time.strftime("%H:%M:%S"),
-                                 C_ORANGE)
-                return
-            if act == "force":
-                force = True
-            elif act == "copy":
-                self._append_log("[%s] 原文件保留, 本次另存为: %s"
-                                 % (time.strftime("%H:%M:%S"), save_as))
-            elif save_as is None:
-                self._append_log("[%s] 目标文件已存在, 先校验现有文件"
-                                 % time.strftime("%H:%M:%S"), C_GRAY)
-
-        # 复位界面
-        self.chart.reset()
-        self._last_measure = None
-        self.measure = {}
-        self.log_view.clear()
-        self._log_lines = []
-        self.bar.setValue(0)
-        self.stages.set_stage(0)
-        self.lb_md5_state.setText("⏳ 待校验")
-        self.lb_md5_state.setStyleSheet("color:%s;" % C_GRAY)
-        self._apply_running(probe)
-
-        # ★ 设置真正生效的地方。旧版这里只传 url/outdir/probe, 界面上根本没有
-        #   入口去改并发/限速/代理 —— 引擎支持一整排开关却全够不着。
-        #   --probe 只测速不写盘, 所以预分配/校验/MD5 这些与写盘有关的开关
-        #   在测速模式下无意义, 传了也不影响 (run_flow 里 a.probe 会短路)。
+        options = {"no_prealloc": not bool(self.cfg["prealloc"])}
+        if not probe and not self._add_checksum(options):
+            return
+        act, save_as = self._resolve_conflict(url, probe)
+        if act == "cancel":
+            self._append_log("已取消，原文件未改动", C_ORANGE)
+            return
+        self._reset_task(probe)
         c = self.cfg
         self.eng = MiromEngine(
             url, outdir=self.outdir, probe=probe,
             conns=0 if probe else int(c["conns"]),
-            max_conns=int(c["max_conns"]),
-            limit_mbps=float(c["limit_mbps"]),
-            proxy=(c["proxy"] or None),
-            verify=bool(c["verify"]),
-            multi=bool(c["multi"]),
-            retune=bool(c["retune"]),
-            insecure=bool(c["insecure"]),
-            force=bool(force),
-            extra_args={"no_prealloc": not bool(c["prealloc"]),
-                        "save_as": save_as} if save_as
-                       else {"no_prealloc": not bool(c["prealloc"])},
-        )
-        # 回调只做 emit —— 真正的更新在主线程槽函数里 (见 EngineSignals 注释)
-        # 回调只做 emit —— 真正的更新在主线程槽函数里 (见 EngineSignals 注释)
+            max_conns=int(c["max_conns"]), limit_mbps=float(c["limit_mbps"]),
+            proxy=c["proxy"] or None, verify=bool(c["verify"]), multi=bool(c["multi"]),
+            retune=bool(c["retune"]), insecure=bool(c["insecure"]), force=act == "force",
+            extra_args=dict(options, save_as=save_as, verify_only=act == "verify"))
+        self._apply_running(probe)
+        # 所有槽函数都在 GUI 线程运行。
         self.eng.on_log = lambda s: self.sig.log.emit(s)
         self.eng.on_stage = lambda k, l, i, n: self.sig.stage.emit(k, l, i, n)
         self.eng.on_meta = lambda d: self.sig.meta.emit(d)
@@ -1126,18 +1145,20 @@ class MainWindow(QMainWindow):
         self.eng.on_done = lambda r: self.sig.done.emit(r)
         self.eng.on_error = lambda s: self.sig.err.emit(s)
         self.eng.on_measure = lambda d: self.sig.measure.emit(d)
-        self.eng.start()
-        self._append_log("[%s] ▶ %s" % (time.strftime("%H:%M:%S"),
-                                        "仅测速" if probe else "开始下载: " + url))
+        title = {"copy": "下载副本", "force": "覆盖重下", "verify": "只校验本地文件"}.get(act, "开始下载")
+        self._append_log("[%s] %s" % (time.strftime("%H:%M:%S"), "仅测速" if probe else title))
+        try:
+            self.eng.start()
+        except RuntimeError as exc:
+            self._on_err(str(exc))
 
     # ---------- 主线程槽 ----------
     @Slot(str)
     def _on_log(self, s):
         self._append_log(s)
-        # 关键事件在折线图上打竖线 —— 一眼看出"什么时候换了线、换完快没快"
-        for kw, label in (("让位最大的", "⚠ 让位重排"),
-                          ("追加线路", "⚠ 追加线路"),
-                          ("并行度塌陷", None),
+        for kw, label in (("让位最大的", "分片重排"),
+                          ("追加线路", "追加线路"),
+                          ("并行度塌陷", "并发下降"),
                           ("复用", "◆ 复用调优缓存")):
             if label and kw in s:
                 self.chart.mark_event(label)
@@ -1145,18 +1166,31 @@ class MainWindow(QMainWindow):
 
     @Slot(str, str, int, int)
     def _on_stage(self, key, label, idx, total):
-        self.stages.set_stage(max(0, idx - 1))
+        if self._cancelling:
+            return
+        self._stages_seen.add(idx - 1)
+        self.stages.set_stage(idx - 1, completed=self._stages_seen - {idx - 1})
         self.lb_stage.setText("阶段: %s" % label)
+        self.lb_net.setText("● " + label)
+        self._set_controls(True, can_pause=key == "download", can_cancel=key != "verify")
 
     @Slot(dict)
     def _on_meta(self, d):
         self.lb_size.setText("%s  (%s 字节)"
                              % (human(d.get("size", 0)), format(d.get("size", 0), ",")))
-        self.lb_path.setText(d.get("out", ""))
+        self.lb_path.setText(d.get("out") or "仅测速，不写入文件")
         self.lb_md5.setText(d.get("md5_prefix") or "—")
-        self.set_mirrors(d.get("mirrors", []), picked=None)
-        self.lb_disk.setText("磁盘 %s · 写盘占用 --" % d.get("disk_text", "?"))
-        self._append_log("[%s] 输出目录: %s" % (time.strftime("%H:%M:%S"), d.get("out", "")))
+        self.lb_md5.setToolTip(self.lb_md5.text())
+        self.lb_path.setToolTip(self.lb_path.text())
+        self.lb_dev.setText(d.get("device") or "—")
+        self.lb_rom_ver.setText(d.get("version_dir") or "—")
+        self.lb_rom_ver.setToolTip(self.lb_rom_ver.text())
+        self.info_card.show()
+        self._mirrors = d.get("mirrors", [])
+        self.set_mirrors(self._mirrors)
+        self.lb_disk.setText("磁盘 %s" % d.get("disk_text", "?"))
+        if d.get("out"):
+            self._append_log("[%s] 目标文件: %s" % (time.strftime("%H:%M:%S"), d.get("out", "")))
 
     @Slot(dict)
     def _on_prog(self, d):
@@ -1179,72 +1213,105 @@ class MainWindow(QMainWindow):
     def _on_measure(self, d):
         """接收引擎送来的结构化测量结果 (探测/基准/爬坡)。"""
         self.measure = d
+        if d.get("chosen") and self._mirrors:
+            self.set_mirrors(self._mirrors, picked=d["chosen"].get("tag"))
 
+    @Slot(dict)
     def _on_done(self, r):
-        ok = r.get("ok")
         self._apply_idle()
-        self.stages.set_stage(4, done_all=bool(ok))
-        if ok:
-            self.lb_md5_state.setText("✅ 已校验")
-            self.lb_md5_state.setStyleSheet("color:%s;" % C_GREEN)
-            self.lb_stage.setText("阶段: 完成")
-            InfoBar.success("下载完成", "文件已通过 MD5 校验",
-                            duration=4000, position=InfoBarPosition.TOP_RIGHT, parent=self)
+        ok = r.get("ok", False)
+        mode, verification = r.get("mode"), r.get("verification")
+        color = C_GRAY
+        badge = "未校验"
+        if r.get("cancelled"):
+            title = "已取消"
+            message = "已保留断点，可继续下载" if r.get("resumable") else "任务已停止"
+        elif verification == "failed":
+            badge = title = "校验失败"
+            color = C_ORANGE
+            message = "原文件未改动" if mode == "verify_only" else "请重新下载完整文件"
+        elif verification == "unavailable":
+            badge = title = "无法校验"
+            message = "本地文件不存在或文件名缺少 MD5 前缀，未下载"
+        elif not ok:
+            title, message = "任务失败", "请查看日志了解原因"
+        elif mode == "probe":
+            title, message, badge = "测速完成", "可通过工具菜单导出测速结果", "仅测速"
+        elif verification == "passed":
+            title = "本地文件校验通过" if mode in ("existing", "verify_only") else "下载完成"
+            full = r.get("full_md5")
+            message = "完整 MD5 一致" if full else "文件名中的 MD5 前缀一致"
+            badge, color = ("完整 MD5 已校验" if full else "MD5 前缀已校验"), C_GREEN
         else:
-            self.lb_stage.setText("阶段: 未完成")
-            InfoBar.warning("未完成", "请查看日志; 断点已保留, 可重新开始续传",
-                            duration=4000, position=InfoBarPosition.TOP_RIGHT, parent=self)
+            title, message = "下载完成", "未执行 MD5 校验"
+        if ok and mode != "probe":
+            self.bar.setValue(100)
+            self.lb_pct.setText("100%")
+        if mode == "probe":
+            self.lb_pct.setText("—")
+        if mode != "probe" and r.get("out"):
+            self.info_card.show()
+            self.lb_path.setText(r["out"])
+            self.lb_path.setToolTip(r["out"])
+        self.stages.set_stage(-1, completed=self._stages_seen if ok else set())
+        self.lb_stage.setText(title)
+        self._append_log("%s · %s" % (title, message), color)
+        self.lb_md5_state.setText(badge)
+        self.lb_md5_state.setStyleSheet("color:%s;" % color)
+        show = InfoBar.success if ok else InfoBar.warning
+        show(title, message, duration=4000, position=InfoBarPosition.TOP_RIGHT, parent=self)
 
     @Slot(str)
     def _on_err(self, s):
         self._apply_idle()
+        self.lb_stage.setText("任务失败")
+        self.lb_md5_state.setText("未完成")
+        self.stages.set_stage(-1)
         self._append_log(s, C_RED)
         InfoBar.error("出错", s.split("\n")[0][:160],
                       duration=6000, position=InfoBarPosition.TOP_RIGHT, parent=self)
 
     # ---------- 交互 ----------
+    def _show_pause(self, paused):
+        text = "继续" if paused else "暂停"
+        self.btn_pause.setText(text)
+        self.btn_pause.setIcon(FIF.PLAY if paused else FIF.PAUSE)
+        self._commands["pause"].setText(text)
+
     def _toggle_pause(self):
-        if self.eng is None:
-            return
-        if self.eng.is_paused():
-            self.eng.resume()
-            self.btn_pause.setText("暂停")
-            self.btn_pause.setIcon(FIF.PAUSE)
-        else:
-            self.eng.pause()
-            self.btn_pause.setText("继续")
-            self.btn_pause.setIcon(FIF.PLAY)
+        if self.eng and self._commands["pause"].isEnabled():
+            action = self.eng.resume if self.eng.is_paused() else self.eng.pause
+            if action():
+                self._show_pause(self.eng.is_paused())
+                self.lb_net.setText("● 已暂停" if self.eng.is_paused() else "● 下载")
 
     def _cancel(self):
-        if self.eng is not None and self.eng.is_alive():
+        if self.eng and self.eng.is_alive() and not self._cancelling:
+            self._cancelling = True
+            self._set_controls(True)
             self.eng.cancel()
-            # 提示要如实反映"现在处于哪个阶段, 大概多久停"。
-            # 原来只写"已请求取消…", 而探测/调优阶段旧实现根本不响应 —— 界面
-            # 嘴上说在取消, 引擎还在跑 40 秒, 这是最招骂的一种反馈。
-            st = self.lb_stage.text() or ""
-            if "下载" in st:
-                hint = "正在收尾在途分片, 约 6 秒"
-            elif "校验" in st:
-                hint = "校验不可中断, 跑完即停"
-            else:
-                hint = "正在从探测/调优阶段退出, 数秒内生效"
-            self._append_log("[%s] 已请求取消 —— %s" % (time.strftime("%H:%M:%S"), hint),
-                             C_ORANGE)
+            self.lb_net.setText("正在停止")
+            self._append_log("已请求停止，正在等待任务收尾", C_ORANGE)
 
     # ---------- 顶部菜单 ----------
     def _build_menubar(self):
         mb = self.menuBar()
         mb.setNativeMenuBar(False)
-
+        self._commands = {}
+        keys = {"开始下载": "start", "仅测速": "probe", "暂停 / 继续": "pause",
+                "取消": "cancel", "从剪贴板粘贴链接": "paste"}
+        locked = {"下载设置…", "选择下载目录…", "下载目录…", "重置为默认设置",
+                  "清空调优缓存", "运行引擎自检", "诊断报告 (反馈问题时发这个)", "导出诊断报告"}
         def menu(title, items):
             m = mb.addMenu(title)
             for it in items:
                 if it is None:
                     m.addSeparator()
                     continue
-                text, shortcut, cb = (list(it) + [None, None])[:3] if isinstance(it, (tuple, list)) \
-                    else (it, None, None)
+                text, shortcut, cb = it
                 act = m.addAction(text)
+                if text in keys or text in locked:
+                    self._commands[keys.get(text, text)] = act
                 if shortcut:
                     act.setShortcut(shortcut)
                 if text == "开机自动启动":
@@ -1257,7 +1324,7 @@ class MainWindow(QMainWindow):
                     act.triggered.connect(cb)
             return m
 
-        menu("文件(&F)", [("打开链接…", "Ctrl+L", lambda: self.ed_url.setFocus()),
+        menu("文件(&F)", [("定位到链接输入框", "Ctrl+L", self._select_all),
                           ("从剪贴板粘贴链接", "Ctrl+V", self._paste),
                           ("选择下载目录…", None, self._choose_dir),
                           ("打开下载目录", "Ctrl+O", self._open_dir), None,
@@ -1306,7 +1373,7 @@ class MainWindow(QMainWindow):
             ("项目主页", None, lambda: self._open_url(REPO_URL, "项目主页")),
             None,
             ("导出诊断报告", None, self._save_diag),
-            ("打开下载目录", "Ctrl+O", self._open_dir),
+            ("打开下载目录", None, self._open_dir),
             None,
             ("关于 mirom", None, self._about)])
 
@@ -1328,17 +1395,13 @@ class MainWindow(QMainWindow):
         box.setObjectName("announce")
         box.setStyleSheet(
             "#announce{background:%s;border:1px solid %s;border-radius:8px;}"
-            % (CARD_BG, C_ORANGE))
+            % (DARK_BG, DARK_BG))
         outer = QVBoxLayout(box)
-        outer.setContentsMargins(12, 8, 8, 8)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
         head = QHBoxLayout()
         head.setSpacing(8)
-        ico = QLabel("📢")
-        ico.setStyleSheet("font-size:14px;")
-        head.addWidget(ico)
-
         # 站点入口做成可点文字 —— 用户看一眼就知道去哪找 ROM
         site = QLabel('<a href="%s" style="color:%s;text-decoration:none;">%s</a>'
                       % (ROM_SITE, C_PRIMARY_LT, ROM_SITE_NAME))
@@ -1349,11 +1412,9 @@ class MainWindow(QMainWindow):
         site.setStyleSheet("font-size:12px;font-weight:600;")
         head.addWidget(site)
 
-        head.addWidget(CaptionLabel("—"))
-        head.addWidget(CaptionLabel("v%s 更新" % ENGINE_VERSION))
         head.addStretch(1)
 
-        self.btn_ann_toggle = TransparentPushButton("展开")
+        self.btn_ann_toggle = TransparentPushButton("新版变化")
         self.btn_ann_toggle.clicked.connect(self._toggle_announce)
         head.addWidget(self.btn_ann_toggle)
 
@@ -1387,7 +1448,7 @@ class MainWindow(QMainWindow):
         #   (自测里被抓到过。)
         show = self.ann_body.isHidden()
         self.ann_body.setVisible(show)
-        self.btn_ann_toggle.setText("收起" if show else "展开")
+        self.btn_ann_toggle.setText("收起" if show else "新版变化")
 
     def _dismiss_announce(self):
         if self.announce is None:
@@ -1397,69 +1458,106 @@ class MainWindow(QMainWindow):
         save_settings(self.cfg)
         self.announce = None
 
+    def _action_button(self, label, key):
+        button = TransparentPushButton(label)
+        action = self._commands[key]
+        button.clicked.connect(action.trigger)
+        action.changed.connect(lambda: button.setEnabled(action.isEnabled()))
+        return button
+
     def _build_input(self):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(8)
+        panel = QWidget()
+        area = QVBoxLayout(panel)
+        area.setContentsMargins(0, 0, 0, 0)
+        area.setSpacing(8)
+        top = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(22, 22))
+        logo.setFixedSize(22, 22)
+        top.addWidget(logo)
+        title = QLabel("mirom")
+        title.setStyleSheet("font-size:20px;font-weight:700;color:#F5F8FC;")
+        top.addWidget(title)
+        subtitle = CaptionLabel("小米 ROM 下载器    v" + ENGINE_VERSION)
+        subtitle.setStyleSheet("color:" + C_GRAY)
+        top.addWidget(subtitle)
+        top.addStretch(1)
+        self._build_announce(top)
+        self.btn_settings = self._action_button("下载设置", "下载设置…")
+        self.btn_settings.setIcon(FIF.SETTING)
+        self.btn_settings.setToolTip("下载设置  Ctrl+,")
+        top.addWidget(self.btn_settings)
+        area.addLayout(top)
 
-        self._build_announce(v)
-
+        card = CardWidget()
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 12, 16, 10)
+        layout.setSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(8)
-        # 链接框前面的小图标 —— 用程序自己的 logo, 不再是 🔗 emoji。
-        # emoji 的问题: 字体一换形状就变, 而且在不同 Windows 版本上配色不一致,
-        # 跟旁边的深色卡片格格不入。换成 logo 位图则与任务栏/标题栏完全一致。
-        ico = QLabel()
-        _pm = app_icon().pixmap(22, 22)
-        if not _pm.isNull():
-            ico.setPixmap(_pm)
-            ico.setFixedSize(22, 22)
-            ico.setScaledContents(True)
-        else:
-            ico.setText("🔗")               # 图标缺失时的兜底, 不能空着
-            ico.setStyleSheet("font-size:15px;")
-        ico.setToolTip("小米 ROM 下载加速器")
-        row.addWidget(ico)
         self.ed_url = LineEdit()
-        self.ed_url.setPlaceholderText("粘贴小米 ROM 下载链接（任意一个 CDN 节点即可）")
         self.ed_url.setClearButtonEnabled(True)
-        self.ed_url.setMinimumHeight(36)
-        self.ed_url.setText(
-            "https://bigota.d.miui.com/20.5.6/miui_DAVINCI_20.5.6_028480154d_10.0.zip")
+        self.ed_url.setMinimumHeight(38)
+        self.ed_url.setAccessibleName("ROM 文件直链")
+        self.ed_url.setPlaceholderText("粘贴 ROM 文件直链（.zip 或 .tgz），按 Enter 开始下载")
+        self.ed_url.returnPressed.connect(self._commands["start"].trigger)
         row.addWidget(self.ed_url, 1)
-
         self.btn_paste = TransparentToolButton(FIF.PASTE)
-        self.btn_paste.setToolTip("从剪贴板粘贴")
+        self.btn_paste.setToolTip("粘贴链接  Ctrl+V")
+        self.btn_paste.setAccessibleName("粘贴链接")
         row.addWidget(self.btn_paste)
-
-        self.btn_go = PrimaryPushButton("开始下载")
-        self.btn_go.setFixedSize(100, 36)
-        row.addWidget(self.btn_go)
         self.btn_probe = PushButton("仅测速")
-        self.btn_probe.setFixedSize(84, 36)
+        self.btn_probe.setFixedSize(94, 38)
+        self.btn_probe.setToolTip("测试可用节点，不创建 ROM 文件")
         row.addWidget(self.btn_probe)
-        v.addLayout(row)
+        self.btn_go = PrimaryPushButton("开始下载")
+        self.btn_go.setFixedSize(120, 38)
+        self.btn_go.setToolTip("开始下载  F5")
+        row.addWidget(self.btn_go)
+        layout.addLayout(row)
 
-        # 镜像徽章行
-        brow = QHBoxLayout()
-        brow.setSpacing(6)
-        brow.setContentsMargins(24, 0, 0, 0)
-        self.badge_box = brow
-        brow.addStretch(1)
-        v.addLayout(brow)
-        self._set_badges_demo()
-        return w
+        options = QHBoxLayout()
+        options.setSpacing(4)
+        options.addWidget(CaptionLabel("保存到"))
+        self.folder = QLabel()
+        self.folder.setMinimumWidth(60)
+        self.folder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.folder.setStyleSheet("color:" + C_GRAY)
+        self.folder.setTextFormat(Qt.PlainText)
+        options.addWidget(self.folder, 1)
+        self.btn_folder = self._action_button("更改", "选择下载目录…")
+        options.addWidget(self.btn_folder)
+        self.btn_open = TransparentPushButton("打开目录")
+        self.btn_open.setToolTip("打开下载目录  Ctrl+O")
+        self.btn_open.clicked.connect(self._open_dir)
+        options.addWidget(self.btn_open)
+        options.addSpacing(14)
+        self.ed_md5 = LineEdit()
+        self.ed_md5.setAccessibleName("可选的完整 MD5")
+        self.ed_md5.setPlaceholderText("完整 MD5（可选，32 位）")
+        self.ed_md5.setToolTip("填写后优先校验完整 MD5。更换链接会清空此栏。")
+        self.ed_md5.setFixedWidth(316)
+        self.ed_md5.setClearButtonEnabled(True)
+        self.ed_url.textChanged.connect(self.ed_md5.clear)
+        self.ed_md5.returnPressed.connect(self._commands["start"].trigger)
+        options.addWidget(self.ed_md5)
+        layout.addLayout(options)
+        area.addWidget(card)
+        self.badge_box = QHBoxLayout()
+        self.badge_box.setSpacing(6)
+        self.badge_box.addStretch(1)
+        area.addLayout(self.badge_box)
+        return panel
 
-    def _set_badges_demo(self):
-        """先用假数据摆出全部 5 个徽章 (真实数据由 on_meta 回调填入)"""
-        demo = [("cdnorg", "✓", "零连接错误, 192 并发可达 109 MB/s, CV 8%", True, True),
-                ("aliyun", "△", "单点吞吐最高但爆发式抖动", True, False),
-                ("bn", "⚠", "连接大面积失败", True, False),
-                ("bigota", "✗", "假206挂死: 返回206+完整Content-Length, 但每连接仅传~256KB即停滞", False, False),
-                ("hugeota", "✗", "同 bigota 挂死特征", False, False)]
-        self.set_mirrors([{"tag": t, "quality": q, "note": n, "enabled": e}
-                          for t, q, n, e, _ in demo], picked="cdnorg")
+    def _refresh_folder(self):
+        if hasattr(self, "folder"):
+            self.folder.setText(self.folder.fontMetrics().elidedText(
+                self.outdir, Qt.ElideMiddle, max(60, self.folder.width() - 6)))
+            self.folder.setToolTip(self.outdir)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._refresh_folder)
 
     def set_mirrors(self, mirrors, picked=None):
         lay = self.badge_box
@@ -1467,17 +1565,16 @@ class MainWindow(QMainWindow):
             it = lay.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        note = None
         disabled = 0
         for m in mirrors:
             if not m.get("enabled", True):
                 disabled += 1
             lay.insertWidget(lay.count() - 1,
-                             MirrorBadge(m["tag"], m.get("quality", "?"),
+                             MirrorBadge(m["tag"],
                                          m.get("note", ""), m.get("enabled", True),
                                          picked == m["tag"]))
         if disabled:
-            note = CaptionLabel("已自动跳过 %d 个挂死节点" % disabled)
+            note = CaptionLabel("未使用 %d 个节点" % disabled)
             note.setStyleSheet("color:%s;" % C_GRAY)
             lay.insertWidget(lay.count() - 1, note)
 
@@ -1497,7 +1594,7 @@ class MainWindow(QMainWindow):
             t.setStyleSheet("color:%s;" % C_GRAY)
             t.setFixedWidth(34)
             v = BodyLabel(value)
-            css = ""
+            css = "color:%s;" % TXT
             if color:
                 css += "color:%s;" % color
             if mono:
@@ -1505,17 +1602,20 @@ class MainWindow(QMainWindow):
             if bold:
                 css += "font-weight:600;"
             v.setStyleSheet(css)
+            v.setMinimumWidth(30)
+            v.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            v.setTextInteractionFlags(Qt.TextSelectableByMouse)
             g.addWidget(t, row, col * 2)
             g.addWidget(v, row, col * 2 + 1)
             return v
 
         self.lb_dev = pair(0, 0, "机型", "—", bold=True)
-        self.lb_ver = pair(1, 0, "版本", "—", color=C_GRAY)
+        self.lb_rom_ver = pair(1, 0, "版本", "—", color=C_GRAY)
         self.lb_size = pair(0, 1, "大小", "—", bold=True)
         self.lb_path = pair(1, 1, "输出", self.outdir, color=C_GRAY)
         self.lb_md5 = pair(0, 2, "MD5", "—", mono=True)
 
-        st = CaptionLabel("⏳ 待校验")
+        st = CaptionLabel("待校验")
         st.setStyleSheet("color:%s;" % C_GRAY)
         g.addWidget(st, 1, 4, 1, 2)
         self.lb_md5_state = st
@@ -1544,10 +1644,12 @@ class MainWindow(QMainWindow):
         srow.addWidget(self.stages, 1)
         self.btn_pause = PushButton("暂停")
         self.btn_pause.setIcon(FIF.PAUSE)
-        self.btn_pause.setFixedSize(84, 30)
+        self.btn_pause.setToolTip("暂停或继续下载  F6")
+        self.btn_pause.setFixedSize(90, 32)
         self.btn_cancel = PushButton("取消")
         self.btn_cancel.setIcon(FIF.CLOSE)
-        self.btn_cancel.setFixedSize(84, 30)
+        self.btn_cancel.setToolTip("取消任务并尝试保留断点  Esc")
+        self.btn_cancel.setFixedSize(90, 32)
         srow.addWidget(self.btn_pause)
         srow.addWidget(self.btn_cancel)
         v.addLayout(srow)
@@ -1560,7 +1662,7 @@ class MainWindow(QMainWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         self.bar = ProgressBar()
         self.bar.setValue(0)
-        self.bar.setFixedHeight(14)
+        self.bar.setFixedHeight(8)
         bl.addWidget(self.bar)
         prow.addWidget(barwrap, 1)
 
@@ -1569,18 +1671,18 @@ class MainWindow(QMainWindow):
         self.lb_pct = QLabel("0.0%")
         self.lb_pct.setStyleSheet("font-size:17px;font-weight:700;color:%s;" % C_PRIMARY_LT)
         self.lb_pct.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lb_pct.setFixedWidth(90)
+        self.lb_pct.setMinimumWidth(90)
         nums.addWidget(self.lb_pct)
         self.lb_bytes = CaptionLabel("— / —")
         self.lb_bytes.setStyleSheet("color:%s;" % C_GRAY)
         self.lb_bytes.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.lb_bytes.setFixedWidth(90)
+        self.lb_bytes.setMinimumWidth(155)
         nums.addWidget(self.lb_bytes)
         prow.addLayout(nums)
         v.addLayout(prow)
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(28)
+        grid.setHorizontalSpacing(10)
         grid.setContentsMargins(0, 4, 0, 0)
         self.num_labels = {}
         # 初值一律给 "—", 不要放假数据 —— 否则用户首次启动会以为已经下了一半
@@ -1596,7 +1698,7 @@ class MainWindow(QMainWindow):
             rr = QHBoxLayout()
             rr.setSpacing(4)
             vv = QLabel(val)
-            vv.setStyleSheet("font-size:22px;font-family:Consolas,'Courier New',monospace;"
+            vv.setStyleSheet("color:#EFF3F8;font-size:22px;font-family:Consolas,'Courier New',monospace;"
                              "font-weight:600;")
             rr.addWidget(vv)
             if unit:
@@ -1614,7 +1716,7 @@ class MainWindow(QMainWindow):
     # ---------- 日志区 ----------
     def _build_log(self):
         card = CardWidget()
-        card.setFixedHeight(158)
+        card.setFixedHeight(136)
         v = QVBoxLayout(card)
         v.setContentsMargins(14, 8, 14, 8)
         v.setSpacing(4)
@@ -1627,9 +1729,16 @@ class MainWindow(QMainWindow):
             self.seg_log.addItem(k, t)
         self.seg_log.setCurrentItem("all")
         head.addWidget(self.seg_log)
+        self.btn_copy_log = TransparentPushButton("复制全部")
+        self.btn_copy_log.clicked.connect(self._copy_log)
+        head.addWidget(self.btn_copy_log)
+        self.btn_export = TransparentPushButton("导出 CSV")
+        self.btn_export.clicked.connect(self._export_csv)
+        head.addWidget(self.btn_export)
         v.addLayout(head)
         self.log_view = QTextEdit()
         self.log_view.setReadOnly(True)
+        self.log_view.document().setMaximumBlockCount(500)
         self.log_view.setFrameShape(QFrame.NoFrame)
         self.log_view.setLineWrapMode(QTextEdit.NoWrap)
         self.log_view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -1641,12 +1750,10 @@ class MainWindow(QMainWindow):
         self._log_filter = "all"
         self._log_lines = []
         self.seg_log.currentItemChanged.connect(self._on_log_filter)
-        # 首次启动给一条真实可用的示例链接, 用户可以直接点「开始下载」验证
         self._append_log("[%s] mirom %s —— 小米 ROM 下载加速器已就绪"
                          % (time.strftime("%H:%M:%S"), ENGINE_VERSION), C_GREEN)
         self._append_log("[%s] 下载目录: %s" % (time.strftime("%H:%M:%S"), self.outdir))
-        self._append_log("[%s] 把任意一个小米 CDN 链接粘进输入框即可; "
-                         "已在输入框预置一条可直接测试的示例" % time.strftime("%H:%M:%S"))
+        self._append_log("粘贴文件直链后，可先测速，也可以直接下载。")
         return card
 
     # ---------- 日志 ----------
@@ -1703,12 +1810,12 @@ class MainWindow(QMainWindow):
         self.lb_disk = QLabel("磁盘 --")
         self.lb_conns = QLabel("连接 0")
         self.lb_net = QLabel("● 待机")
-        self.lb_ver = QLabel("v%s  %s" % (ENGINE_VERSION, BYLINE))
+        self.lb_ver = QLabel(BYLINE)
         for lb, color in ((self.lb_stage, None), (self.lb_disk, None),
                           (self.lb_conns, None), (self.lb_net, C_GRAY), (self.lb_ver, C_GRAY)):
             lb.setStyleSheet("padding:0 10px;font-size:11px;" +
-                             ("color:%s;" % color if color else ""))
-            sb.addWidget(lb)
+                             ("color:%s;" % (color or TXT)))
+            sb.addPermanentWidget(lb) if lb == self.lb_ver else sb.addWidget(lb)
 
     # ---------- 菜单动作 ----------
     def _choose_dir(self):
@@ -1722,17 +1829,16 @@ class MainWindow(QMainWindow):
             self.cfg["outdir"] = d
             save_settings(self.cfg)
             self.lb_path.setText(d)
+            self._refresh_folder()
             self._append_log("[%s] 下载目录已设为: %s" % (time.strftime("%H:%M:%S"), d))
 
     def _open_dir(self):
         try:
             os.makedirs(self.outdir, exist_ok=True)
-            if sys.platform.startswith("win"):
-                os.startfile(self.outdir)
-            elif sys.platform == "darwin":
-                os.system('open "%s"' % self.outdir)
-            else:
-                os.system('xdg-open "%s"' % self.outdir)
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(self.outdir))):
+                raise OSError("系统未能打开目录")
         except Exception as e:
             InfoBar.error("无法打开目录", str(e), duration=3000,
                           position=InfoBarPosition.TOP_RIGHT, parent=self)
@@ -1907,8 +2013,8 @@ class MainWindow(QMainWindow):
             box = MessageBox("已是最新版本",
                              "当前版本 %s，已经是最新的了。\n\n"
                              "项目主页：%s" % (cur, REPO_URL), self)
-            box.yesButton.setText("知道了")
-            box.cancelButton.setText("打开项目主页")
+            box.yesButton.setText("打开项目主页")
+            box.cancelButton.setText("关闭")
             if box.exec():
                 self._open_url(REPO_URL, "项目主页")
 
@@ -1919,12 +2025,12 @@ class MainWindow(QMainWindow):
                          position=InfoBarPosition.TOP_RIGHT, parent=self)
             return
         try:
-            if sys.platform.startswith("win"):
-                os.startfile(p)
-            else:
-                os.system('xdg-open "%s"' % p)
-        except Exception:
-            pass
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(p)):
+                raise OSError("没有可打开缓存的程序")
+        except OSError as exc:
+            InfoBar.warning("打开失败", str(exc), duration=3000, parent=self)
 
     def _clear_tune(self):
         p = os.path.join(os.path.expanduser("~"), ".mirom_tune.json")
@@ -1942,16 +2048,7 @@ class MainWindow(QMainWindow):
         self._log_lines = []
 
     def _run_selftest(self):
-        """
-        运行引擎自检, 并把结果【弹窗】给用户。
-
-        ★ 用户要求: "自检不要全靠日志输出, 同时要添加自检后的结果弹窗(确定/取消)"。
-          旧实现只往日志区追加最后 6 行 —— 日志区又小又会被后续输出顶走,
-          用户点完「运行引擎自检」经常什么都没看见, 以为按钮坏了。
-          现在: 日志照旧保留完整记录 (便于复制/贴出来), 另外弹一个
-          确定/取消 的对话框 —— 通过时「确定」= 关闭, 失败时「取消」旁边
-          多一个「复制详情」, 可以直接把失败项贴给开发者。
-        """
+        """在日志和对话框中显示自检结果。"""
         from mirom import selftest, SELFTEST_RESULT
         import io
         import contextlib
@@ -2016,17 +2113,7 @@ class MainWindow(QMainWindow):
         box.exec()
 
     def _export_csv(self):
-        """
-        导出本次的测试数据。
-
-        ★ 为什么重写 (用户报的 bug: "工具中保存测速数据, 这个功能无效"):
-          旧实现只导出折线图的时序数据 (chart.ts/per)。而时序数据【只在下载阶段】
-          才有 —— "仅测速"模式压根不创建下载器, 一条进度包都不发。
-          于是用户老老实实先点「仅测速」, 再去导出, 得到的是"暂无数据"。
-          更讽刺的是: 真正的测量结果 (各节点 TTFB、服务器、劣质节点的实测速率、
-          单连接基准、并发爬坡每一档的吞吐与抖动) 全部只打印成了日志, 一条没留。
-          现在导出两份: ①测量结果 (仅测速也有) ②下载时序 (有下载才有)。
-        """
+        """按任务实际执行的阶段导出测量值、时序和事件。"""
         m = self.measure or {}
         has_measure = bool(m.get("probe") or m.get("baseline") or m.get("ramp"))
         has_series = bool(self.chart.ts)
@@ -2053,33 +2140,32 @@ class MainWindow(QMainWindow):
                     wr.writerow(["限速(MB/s)", m.get("limit_mbps") or 0])
                     c = m.get("chosen") or {}
                     wr.writerow(["最终选择",
-                                 "%s @ %s 连接, %.2f MB/s, CV %s%%"
+                                 "%s @ %s 连接, %s MB/s, CV %s%%"
                                  % (c.get("tag"), c.get("conns"),
-                                    c.get("MBps", 0),
+                                    c.get("MBps") if c.get("MBps") is not None else "未测",
                                     c.get("cv") if c.get("cv") is not None else "-")])
                     wr.writerow([])
 
                     wr.writerow(["# ① 节点探测"])
                     wr.writerow(["节点", "主机", "评级", "可用", "大小(字节)",
-                                 "TTFB(ms)", "DNS(ms)", "TCP(ms)", "服务器",
+                                 "TTFB(ms)", "连接建立(ms)", "服务器",
                                  "支持Range", "实测速率(KB/s)", "错误"])
                     for p in m.get("probe") or []:
                         wr.writerow([p.get("tag"), p.get("host"), p.get("quality"),
                                      "是" if p.get("ok") else "否", p.get("size", 0),
-                                     p.get("ttfb_ms", ""), p.get("dns_ms", ""),
-                                     p.get("tcp_ms", ""), p.get("server", ""),
+                                     p.get("ttfb_ms", ""), p.get("connect_ms", ""), p.get("server", ""),
                                      "是" if p.get("range") else "否",
                                      p.get("stall_kbps", ""), p.get("err") or ""])
                     wr.writerow([])
 
                     wr.writerow(["# ② 单连接基准测速"])
                     wr.writerow(["节点", "连接数", "平均(MB/s)", "最低", "最高",
-                                 "抖动CV(%)", "失败连接", "是否被单连接限速"])
+                                 "抖动CV(%)", "失败连接", "采样方式"])
                     for p in m.get("baseline") or []:
                         wr.writerow([p.get("tag"), p.get("nconn"), p.get("MBps"),
                                      p.get("min"), p.get("max"), p.get("cv"),
                                      p.get("errors"),
-                                     "是" if p.get("limited") else "否"])
+                                     p.get("sample", "基准")])
                     wr.writerow([])
 
                     wr.writerow(["# ③ 并发爬坡 (找拐点)"])
@@ -2093,9 +2179,8 @@ class MainWindow(QMainWindow):
 
                 # ── ② 下载时序 ──
                 if has_series:
-                    ws = self.chart.window_secs() if hasattr(self.chart, "window_secs") else None
                     tags = sorted(self.chart.per.keys())
-                    wr.writerow(["# ④ 下载实时速度 (每秒采样)"])
+                    wr.writerow(["# ④ 下载实时速度 (约每 0.5 秒采样)"])
                     wr.writerow(["已用(秒)", "总速度(MB/s)"]
                                 + ["%s(MB/s)" % t for t in tags])
                     for i, t in enumerate(self.chart.ts):
@@ -2128,13 +2213,13 @@ class MainWindow(QMainWindow):
         self.ed_url.selectAll()
 
     def _copy_log(self):
-        txt = self.log_view.toPlainText()
+        txt = "\n".join(line for line, _, _ in self._log_lines)
         if not txt.strip():
             InfoBar.info("日志为空", "还没有可复制的内容", duration=2000,
                          position=InfoBarPosition.TOP_RIGHT, parent=self)
             return
         QApplication.clipboard().setText(txt)
-        InfoBar.success("已复制", "%d 行日志已复制到剪贴板" % txt.count("\n"),
+        InfoBar.success("已复制", "%d 行日志已复制到剪贴板" % len(self._log_lines),
                         duration=2500, position=InfoBarPosition.TOP_RIGHT, parent=self)
 
     def _open_settings(self):
@@ -2144,6 +2229,7 @@ class MainWindow(QMainWindow):
         new = dlg.values()
         self.cfg.update(new)
         self.outdir = self.cfg["outdir"]
+        self._refresh_folder()
         ok = save_settings(self.cfg)
         # 界面上的"输出"格子要跟着变, 否则用户会以为没生效
         try:
@@ -2165,7 +2251,7 @@ class MainWindow(QMainWindow):
         c = self.cfg
         bits = ["连接 " + ("自动" if not c["conns"] else str(c["conns"])),
                 "上限 %d" % c["max_conns"],
-                "限速 " + ("关闭" if c["limit_mbps"] <= 0 else "%.1f MB/s" % c["limit_mbps"])]
+                "限速 " + ("关闭" if c["limit_mbps"] <= 0 else "%g MB/s" % c["limit_mbps"])]
         if c["multi"]:
             bits.append("多线路聚合")
         if not c["verify"]:
@@ -2173,19 +2259,19 @@ class MainWindow(QMainWindow):
         if c["retune"]:
             bits.append("每次重调优")
         if c["proxy"]:
-            bits.append("代理 %s" % c["proxy"])
+            bits.append("代理已启用")
         return " · ".join(bits)
 
     def _reset_settings(self):
-        global DEFAULT_SETTINGS
-        self.cfg = dict(DEFAULT_SETTINGS)
+        self.cfg = dict(DEFAULT_SETTINGS, announce_seen=self.cfg.get("announce_seen", ""))
         self.outdir = self.cfg["outdir"]
-        save_settings(self.cfg)
-        try:
-            self.lb_path.setText(self.outdir)
-        except Exception:
-            pass
-        InfoBar.success("已重置", "所有设置恢复默认", duration=2500,
+        self._refresh_folder()
+        ok = save_settings(self.cfg)
+        self.lb_path.setText(self.outdir)
+        if not ok:
+            InfoBar.warning("未保存", "默认设置仅本次生效", duration=3000, parent=self)
+            return
+        InfoBar.success("已重置", "下载设置已恢复默认", duration=2500,
                         position=InfoBarPosition.TOP_RIGHT, parent=self)
 
     # ---------- 快捷方式 / 开机启动 ----------
@@ -2338,7 +2424,8 @@ class MainWindow(QMainWindow):
                 f.write("平台      : %s / %s\n" % (sys.platform, platform.platform()))
                 f.write("执行文件  : %s\n" % sys.executable)
                 f.write("下载目录  : %s\n" % self.outdir)
-                f.write("设置      : %s\n" % json.dumps(self.cfg, ensure_ascii=False))
+                settings = dict(self.cfg, proxy="已配置" if self.cfg.get("proxy") else "")
+                f.write("设置      : %s\n" % json.dumps(settings, ensure_ascii=False))
                 f.write("\n引擎自检  : %s\n" % ("全部通过" if rc == 0 else "有失败项"))
                 f.write("-" * 50 + "\n")
                 f.write(buf.getvalue())
@@ -2347,10 +2434,6 @@ class MainWindow(QMainWindow):
         except Exception as e:
             InfoBar.error("生成失败", str(e), duration=4000,
                           position=InfoBarPosition.TOP_RIGHT, parent=self)
-
-    def _not_yet(self):
-        InfoBar.info("尚未实现", "该功能将在后续版本加入", duration=2200,
-                     position=InfoBarPosition.TOP_RIGHT, parent=self)
 
     def _about_resume(self):
         InfoBar.info("断点续传",
@@ -2361,12 +2444,10 @@ class MainWindow(QMainWindow):
         from qfluentwidgets import MessageBox
         box = MessageBox("关于 mirom",
                          "小米 ROM 下载加速器  v%s  %s\n\n"
-                         "把小米官方 CDN 的单连接限速 (约 1MB/s) 通过高并发分片"
-                         "提升到 100MB/s 以上。\n\n"
-                         "· 自动展开 5 个官方镜像并检测「假 206 挂死」节点\n"
-                         "· 并发爬坡找吞吐拐点, 尾部退化自动重排/换线\n"
-                         "· 断点续传 · 全局限速 · HTTP 代理 · 单实例保护\n"
-                         "· 按文件名内嵌 MD5 自动校验\n\n"
+                         "支持小米 ROM 公开直链，实际速度取决于线路和服务器。\n\n"
+                         "· 探测节点的分段读取能力，按文件大小和网络情况调整连接数\n"
+                         "· 支持断点续传、下载限速、HTTP 代理和同名文件保护\n"
+                         "· 可输入完整 MD5，或核对文件名中的 MD5 前缀\n\n"
                          "技术栈: Python 3 · PySide6 · PyQt-Fluent-Widgets · pyqtgraph\n"
                          "开源协议: MIT\n\n"
                          "免责: 仅加速下载小米官方服务器上的公开固件, 不修改、"
@@ -2404,10 +2485,8 @@ def _writable_dir():
         d = os.path.dirname(sys.executable)
         try:
             os.makedirs(d, exist_ok=True)
-            t = os.path.join(d, ".mirom_wtest")
-            with open(t, "w") as f:
-                f.write("x")
-            os.remove(t)
+            with tempfile.TemporaryFile(dir=d):
+                pass
             return d
         except Exception:
             pass
@@ -2466,14 +2545,7 @@ def main():
     desktop = None
     diag = None
 
-    # ── 无界面参数 ──
-    # ★ 为什么要有这两个: mirom.exe 的入口是【图形界面】, 而 --selftest / --version
-    #   是 mirom.py 的命令行参数。不加这段的话, 用户 (和自动化脚本) 敲
-    #   `mirom.exe --selftest` 会看到程序【正常弹出窗口然后一直等在那】——
-    #   参数被静默忽略, 没有任何提示, 看起来就像"卡死了"。
-    #   实测这个坑在开发过程中踩过两次, 每次都要等几百秒超时才反应过来。
-    #   现在直接在这里处理掉, 顺手把结果打到 stdout —— GUI 进程平时没有控制台,
-    #   但控制台/管道里调用时是有的。
+    # 打包后也允许在创建窗口前执行诊断。
     if "--version" in args or "-V" in args:
         try:
             sys.stdout.write("mirom %s %s (Python %s)\n"
@@ -2574,6 +2646,12 @@ def main():
     set_windows_app_id()
 
     app = QApplication([sys.argv[0]] + args)
+    if shot and app.platformName() == "offscreen" and sys.platform == "win32":
+        from PySide6.QtGui import QFontDatabase, QFont
+        fonts = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
+        for filename in ("msyh.ttc", "msyhbd.ttc", "consola.ttf", "segoeui.ttf"):
+            QFontDatabase.addApplicationFont(os.path.join(fonts, filename))
+        app.setFont(QFont("Microsoft YaHei", 10))
     # 进程级图标: 所有窗口 (含各种 QDialog) 默认继承它, 一个都跑不掉。
     # 任务栏图标也取自这里 (配合上面的 AppUserModelID)。
     try:
@@ -2611,9 +2689,9 @@ def main():
                 f.write("\n引擎自检  : %s\n" % ("全部通过" if rc == 0 else "有失败项"))
                 f.write("-" * 50 + "\n")
                 f.write(buf.getvalue())
-        except Exception:
-            pass
-        return 0
+        except OSError:
+            return 1
+        return rc
 
     # ── EXE 端到端下载自测 ──
     if test_dl:
@@ -2633,9 +2711,7 @@ def main():
             pass
         w.ed_url.setText(dl_url)
         w.outdir = dl_dir
-        # 自动化模式: 目标文件已存在时不弹窗, 按"跳过"走
-        # (即校验现有文件; 通过就秒过, 不通过就重下整份)。
-        # 不设这个的话 _start 会弹出模态"已存在同名文件"窗, 而这里没人能点它。
+        # 自动化入口在专用测试目录按引擎默认策略处理已有文件。
         w.auto_conflict = ("go", None)
         w._start(probe=False)
 
@@ -2677,7 +2753,7 @@ def main():
             L = []
             L.append("mirom EXE 端到端下载自测")
             L.append("=" * 52)
-            L.append("URL       : %s" % dl_url)
+            L.append("URL       : %s" % dl_url.split("?")[0].split("#")[0])
             L.append("输出目录  : %s" % dl_dir)
             L.append("运行时长  : %.0f 秒 (到点自动取消)" % dl_secs)
             L.append("")
@@ -2728,7 +2804,6 @@ def main():
                 L.append("  ✅ 正常结束 ok=%s" % ev["done"].get("ok"))
             else:
                 L.append("  ⚠ 到点仍未结束")
-            wrote = sum(s for _, s in files)
             # ★ 判定要区分"故意取消"和"失败"。
             #   本测试本来就在 dl_secs 处主动取消, 所以 ok=False 是【预期结果】,
             #   真正要守的是: 结束回调必须到达、且响应要快。
@@ -2769,6 +2844,12 @@ def main():
         return app.exec()
 
     if shot:
+        # 截图不展示本地配置中的个人路径。
+        w.outdir = r"D:\Downloads\Roms"
+        w._refresh_folder()
+        w._clear_log()
+        w._append_log("mirom " + ENGINE_VERSION + "   ·   截图演示，图表使用模拟数据", C_CYAN)
+        w._append_log("粘贴文件直链，确认下载目录后按 Enter 开始。", C_GRAY)
         w.chart.push_demo()
         w.resize(WIN_W, WIN_H)
         if live_shot:
@@ -2793,21 +2874,10 @@ def main():
     w.show()
 
     if desktop and desktop > 1:
-        # best-effort: 把窗口挪到第 N 个虚拟桌面。
-        # ⚠ 前提是本进程能拿到前台 —— 若用户正在别的程序 (如游戏) 里, Windows
-        #   会拒绝 SetForegroundWindow, 此时搬运无效是【系统行为】而非缺陷。
-        def _move():
-            try:
-                import vdesk
-                hwnd = int(w.winId())
-                if vdesk.move_to_next_desktop(hwnd):
-                    InfoBar.info("已移动窗口",
-                                 "已尝试把窗口移到桌面%d; 若未生效, 请手动按 Win+Ctrl+Shift+→"
-                                 % desktop, duration=4000,
-                                 position=InfoBarPosition.TOP_RIGHT, parent=w)
-            except Exception:
-                pass
-        QTimer.singleShot(400, _move)
+        # 未确认绝对桌面编号时不发送全局快捷键，避免影响其他应用。
+        QTimer.singleShot(400, lambda: InfoBar.warning(
+            "无法自动切换到指定桌面", "请使用系统任务视图移动 mirom 窗口",
+            duration=4500, parent=w))
 
     return app.exec()
 
