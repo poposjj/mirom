@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <title>白熊下载器</title>
+  <defs>
+    <linearGradient id="coat" x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ffffff"/><stop offset=".68" stop-color="#fafcff"/><stop offset="1" stop-color="#d3e2f3"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ffffff" stop-opacity=".16"/><stop offset=".43" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#091831" stop-opacity=".14"/>
+    </linearGradient>
+    <g id="paw" stroke="#182137" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M112 120 C110 93 153 79 178 102 C191 115 191 150 181 163 C171 175 159 170 155 168 C142 176 132 171 128 166 C109 168 105 149 112 120Z" fill="#142640" stroke="none" opacity=".23" transform="translate(2 7)"/>
+      <path d="M112 120 C110 93 153 79 178 102 C191 115 191 150 181 163 C171 175 159 170 155 168 C142 176 132 171 128 166 C109 168 105 149 112 120Z" fill="url(#coat)" stroke-width="6"/>
+      <path d="M128 166 Q124 156 128 144 M155 168 Q151 156 155 146" fill="none" stroke-width="4"/>
+    </g>
+  </defs>
+  <!-- 熊在背面，爪子最后绘制，跨过图标上沿。 -->
+  <g fill="url(#coat)" stroke="#182137" stroke-width="6.5" stroke-linejoin="round">
+    <path d="M119 129 Q116 95 161 80 Q176 56 189 43 C167 15 205 -3 218 24 Q254 7 290 23 C312 -4 346 22 323 45 Q340 62 346 81 Q390 91 393 129Z"/>
+    <path d="M202 34 Q220 19 247 18 M271 18 Q299 20 312 35" fill="none" stroke-linecap="round" stroke-width="4"/>
+  </g>
+  <g fill="#182137">
+    <circle cx="221" cy="65" r="5.8"/><circle cx="289" cy="65" r="5.8"/>
+    <ellipse cx="255" cy="75" rx="13.8" ry="8.4"/>
+    <path d="M255 80v8m-12 1q7 6 12-1q6 7 13 1" stroke="#182137" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  </g>
+  <!-- 正方形面板，十个品牌各占 1/10，五列各 78。 -->
+  <rect x="54" y="106" width="404" height="404" rx="88" fill="#182137"/>
+  <rect x="58" y="110" width="396" height="396" rx="84" fill="white"/>
+  <g transform="translate(61 113)">
+    <path d="M78 0H81V195H0V78Q0 0 78 0" fill="#ff6500"/>
+    <path d="M78 0H156V195H78Z" fill="#e63230"/>
+    <path d="M156 0H234V195H156Z" fill="#ffd023"/>
+    <path d="M234 0H312V195H234Z" fill="#f21022"/>
+    <path d="M312 0Q390 0 390 78V195H312Z" fill="#00865f"/>
+    <path d="M0 195H81V390H78Q0 390 0 312Z" fill="#ffcf00"/>
+    <path d="M78 195H156V390H78Z" fill="#126dee"/>
+    <path d="M156 195H234V390H156Z" fill="#ffae00"/>
+    <path d="M234 195H312V390H234Z" fill="#bf142e"/>
+    <path d="M312 195H390V312Q390 390 312 390Z" fill="#253763"/>
+    <rect width="390" height="390" rx="78" fill="url(#gloss)"/>
+    <path d="M0 195H390" stroke="#fff" opacity=".42" stroke-width="3"/>
+    <path fill="#fff" d="M10 89H42Q56 89 56 103V126H46V104Q46 99 41 99H20V126H10ZM28 104H38V126H28ZM61 89H70V126H61Z"/>
+    <g fill="#fff" text-anchor="middle" font-family="Inter Frozen" font-weight="700">
+      <text x="117" y="115" font-size="18">REDMI</text>
+      <text x="195" y="116" font-size="21" fill="#181924">POCO</text>
+      <path fill="none" stroke="#fff" stroke-width="5" d="M280 85H249V132H296V101M296 76V95M286 85H306M262 105L273 99V121M266 121H282"/>
+      <text x="351" y="115" font-size="24">oppo</text>
+      <text x="39" y="291" font-size="19" fill="#171a21">realme</text>
+      <text x="117" y="292" font-size="27">vivo</text>
+      <text x="195" y="292" font-size="25" fill="#141924">iQOO</text>
+      <g transform="translate(273 296)">
+        <path d="M-2 0Q-13 -24 -4 -41Q5 -27 -2 0M-6 0Q-23 -15 -18 -35Q-8 -30 -6 0M-9 0Q-32 -10 -29 -24Q-17 -21 -9 0M-12 1Q-31 3 -33 -11Q-22 -10 -12 1"/>
+        <path transform="scale(-1 1)" d="M-2 0Q-13 -24 -4 -41Q5 -27 -2 0M-6 0Q-23 -15 -18 -35Q-8 -30 -6 0M-9 0Q-32 -10 -29 -24Q-17 -21 -9 0M-12 1Q-31 3 -33 -11Q-22 -10 -12 1"/>
+      </g>
+      <text x="273" y="313" font-size="13">HUAWEI</text>
+      <text x="351" y="290" font-size="17">HONOR</text>
+    </g>
+  </g>
+  <use href="#paw" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#paw"/>
+  <use transform="translate(512 0) scale(-1 1)" href="#paw" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#paw"/>
+</svg>

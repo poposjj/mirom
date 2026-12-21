@@ -8,7 +8,7 @@ body:
       value: |
         感谢反馈！为了能快速定位，请把下面几项填一下。
 
-        在解压目录打开 PowerShell，运行 `.\MiRom.exe --diag 报告.txt`。分享报告前请先检查并隐去个人信息。
+        在解压目录打开 PowerShell，运行 `.\白熊下载器.exe --diag 报告.txt`。分享报告前请先检查并隐去个人信息。
 
   - type: textarea
     id: what-happened
@@ -68,6 +68,8 @@ body:
       label: 软件版本
       description: 可在窗口标题栏或左侧菜单底部查看
       options:
+        - 4.0.0 Beta 1
+        - 4.0.0
         - 3.0.0
         - 2.0.0
         - 1.1.0
@@ -91,7 +93,7 @@ body:
     id: os
     attributes:
       label: 操作系统
-      placeholder: Windows 11 23H2 64 位 / Ubuntu 24.04 / macOS 14
+      placeholder: Windows 11 64 位，白熊下载器 4.0.0 Beta 1
     validations:
       required: true
 

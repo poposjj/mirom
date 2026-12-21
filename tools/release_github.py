@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-把打包好的 dist\\mirom 压成 zip 并发布到 GitHub Releases。
+把打包好的 dist\\白熊下载器 压成 zip 并发布到 GitHub Releases。
 
-为什么二进制不发进仓库:
-  dist\\mirom 有 373 个文件 / 156 MB。放进 git 会让仓库永久背着一个巨大的历史,
-  而且 GitHub 对单文件有 100MB 硬限制。正确做法是: 源码进仓库, 成品进 Releases。
+源码放在仓库，Windows 程序和 SHA-256 校验文件随 Release 发布。
 
 用法:
   set GH_TOKEN=github_pat_xxx
-  python tools/release_github.py            # 打包并发布 v3.0.0
+  python tools/release_github.py --beta     # 打包并发布 v4.0.0-beta.1
   python tools/release_github.py --no-upload  # 只压 zip, 不上传
 """
+import hashlib
 import json
 import os
 import sys
@@ -26,11 +25,12 @@ from _console import force_utf8      # noqa: E402
 force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIST = os.path.join(ROOT, "dist", "MiRom")
+DIST = os.path.join(ROOT, "dist", "白熊下载器")
 REPO = "poposjj/mirom"
 sys.path.insert(0, ROOT)
 from mirom import VERSION
-TAG = "v" + VERSION
+BETA = "--beta" in sys.argv
+TAG = "v" + VERSION + ("-beta.1" if BETA else "")
 API = "https://api.github.com"
 
 
@@ -61,15 +61,16 @@ def call(method, path, body=None, ok=(200, 201, 204)):
 def make_zip():
     if not os.path.isdir(DIST):
         raise SystemExit("先打包: %s 不存在" % DIST)
-    out = os.path.join(ROOT, "dist", "mirom-%s-win64.zip" % TAG.lstrip("v"))
-    print("  压缩中... (156 MB, 需要一两分钟)")
+    prefix = "WhiteBear-Downloader" if BETA else "白熊下载器"
+    out = os.path.join(ROOT, "dist", f"{prefix}-{TAG[1:]}-win64.zip")
+    print("  正在压缩 Windows 程序…")
     t0 = time.time()
     n = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for dirpath, _dirs, files in os.walk(DIST):
             for fn in files:
                 fp = os.path.join(dirpath, fn)
-                arc = os.path.join("MiRom", os.path.relpath(fp, DIST))
+                arc = os.path.join("白熊下载器", os.path.relpath(fp, DIST))
                 z.write(fp, arc)
                 n += 1
     sz = os.path.getsize(out)
@@ -81,24 +82,12 @@ def make_zip():
 
 
 def upload_asset(rel, path):
-    """
-    上传（或替换）附件。
-
-    ★ 必须处理"同名附件已存在": 版本号不变、只是重新构建时, 附件名是一样的,
-      GitHub 会直接返回 422 already_exists。所以要先删掉旧的那个再传 ——
-      删了再传才有更新效果, 否则用户下到的还是上一版 exe。
-    """
+    """保留已有附件，仅上传新文件。"""
     name = os.path.basename(path)
     size = os.path.getsize(path)
     upload_url = rel["upload_url"]
-
-    # 先清掉同名旧附件
-    for a in rel.get("assets", []) or []:
-        if a.get("name") == name:
-            print("  替换已存在的附件: %s (旧 %d 字节)" % (name, a.get("size", 0)))
-            call("DELETE", "/repos/%s/releases/assets/%d" % (REPO, a["id"]),
-                 ok=(200, 204))
-
+    if any(a.get("name")==name for a in rel.get("assets",[]) or []):
+        raise SystemExit("同名附件已存在，保留原件，请使用新的版本标签")
     url = upload_url.replace("{?name,label}", "?name=%s" % urllib.parse.quote(name))
     print("  上传 %s (%.1f MB)..." % (name, size / 1048576.0))
     t0 = time.time()
@@ -106,7 +95,7 @@ def upload_asset(rel, path):
         data = f.read()
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Authorization", "Bearer " + tok())
-    req.add_header("Content-Type", "application/zip")
+    req.add_header("Content-Type", "application/zip" if name.endswith(".zip") else "text/plain")
     req.add_header("Content-Length", str(size))
     req.add_header("User-Agent", "mirom-release")
     try:
@@ -142,10 +131,10 @@ def main():
     try:
         rel = call("POST", "/repos/%s/releases" % REPO, {
             "tag_name": TAG,
-            "name": "mirom %s  by poposjj" % VERSION,
+            "name": "白熊下载器 " + VERSION + (" Beta 1" if BETA else ""),
             "body": body,
             "draft": False,
-            "prerelease": False,
+            "prerelease": BETA,
         })
         print("  已创建: %s" % rel["html_url"])
     except RuntimeError as e:
@@ -154,7 +143,16 @@ def main():
         rel = call("GET", "/repos/%s/releases/tags/%s" % (REPO, TAG))
         print("  Release 已存在, 复用它: %s" % rel["html_url"])
 
-    upload_asset(rel, zip_path)
+    if bool(rel.get("prerelease"))!=BETA:
+        raise SystemExit("目标发布通道不一致")
+    checksum = Path(zip_path+".sha256")
+    digest = hashlib.sha256()
+    with open(zip_path,"rb") as src:
+        for block in iter(lambda:src.read(1024*1024),b""):
+            digest.update(block)
+    checksum.write_text(f"{digest.hexdigest()}  {Path(zip_path).name}\n",encoding="utf8")
+    upload_asset(rel,zip_path)
+    upload_asset(rel,str(checksum))
     print("\n" + "=" * 62)
     print("  完成!  https://github.com/%s/releases" % REPO)
     print("=" * 62)

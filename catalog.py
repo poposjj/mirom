@@ -16,6 +16,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 from bs4 import BeautifulSoup
 
 import mirom
+import vendors
 
 SITE = "https://xiaomirom.com"
 INDEX = "/series/"
@@ -185,7 +186,11 @@ class Catalog:
         return {}
 
     def get(self, path, filename="", fresh=False):
-        if path == INDEX and not filename:
+        external = path.startswith("@")
+        if external:
+            if vendors.vendor(path) not in vendors.SOURCES:
+                raise ValueError("品牌未登记")
+        elif path == INDEX and not filename:
             parse = parse_index
         elif not filename and page_path(path, "rom") == path and path:
             parse = parse_versions
@@ -194,16 +199,22 @@ class Catalog:
                 return parse_routes(s, filename)
         else:
             raise ValueError("目录记录无效")
-        key = path + filename
+        key = path + ("|" if external and filename else "") + filename
         with self.locks[hash(key) % len(self.locks)]:
             old = self.cached(key)
             if old and not fresh and 0 <= time.time() - old["time"] < 900:
                 return old
             try:
-                html, meta = self.loader(path, old)
-                if html is None:
-                    new = dict(old)
+                if external:
+                    data, meta = vendors.load_vendor(path, filename)
+                    if path == "@"+vendors.vendor(path) and old and len(data) < len(old["data"]) * 0.7:
+                        raise ValueError("目录不完整，保留上次同步结果")
+                    new = dict(data=data, **meta)
                 else:
+                    html, meta = self.loader(path, old)
+                if not external and html is None:
+                    new = dict(old)
+                elif not external:
                     data = parse(html)
                     if path == INDEX and old and len(data) < len(old["data"]) * 0.7:
                         raise ValueError("目录疑似不完整，暂时保留上次结果")

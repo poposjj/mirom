@@ -90,7 +90,8 @@ class CatalogTests(unittest.TestCase):
             f = Path(d) / "preferences.json"
             for bad in ("{", "null", '{"folder":"relative","limit":-1,"favorites":42}'):
                 f.write_text(bad, encoding="utf-8")
-                self.assertEqual(load_preferences(f), dict(folder=downloads_dir(), limit=0, favorites=[], last=""))
+                self.assertEqual(load_preferences(f), dict(folder=downloads_dir(), limit=0, favorites=[], last="",
+                                                          last_by_brand={}))
 
     def test_incomplete_bundle(self):
         with TemporaryDirectory() as d:

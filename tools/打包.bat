@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
-title 打包 MiRom.exe  (by poposjj)
+title 打包 白熊下载器.exe  (by poposjj)
 rem 本脚本在 tools\ 里, 先切到【项目根目录】再干活。
 cd /d "%~dp0.."
 
 echo ============================================================
-echo   打包 MiRom.exe                        MiRom 3.0.0  by poposjj
+echo   打包 白熊下载器.exe                        白熊下载器 4.0.0  by poposjj
 echo ============================================================
 echo.
 
@@ -27,5 +27,5 @@ if errorlevel 1 (
 )
 
 echo.
-dir /b dist\mirom\*.exe dist\mirom\*.txt
+dir /b dist\白熊下载器\*.exe dist\白熊下载器\*.txt
 pause

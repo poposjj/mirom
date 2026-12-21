@@ -1,0 +1,58 @@
+nav .brand{width:72px;height:auto;flex-shrink:0;display:flex;flex-direction:column;gap:4px;margin:0 0 8px;padding:3px 0 7px;border-radius:13px;color:white;font-size:15px}
+nav .brand .brandIcon,nav .brand img,nav .brand svg{width:60px;height:60px;display:block}
+nav .brand{background:#242a36;box-shadow:inset 0 0 0 1px #ffffff13}
+nav .brand b{line-height:1.35;text-align:center}
+body[data-brand=huawei] nav .brand b{font-size:13px}
+body[data-brand=oneplus] nav .brand b{font-weight:900;font-size:16px;letter-spacing:1px}
+nav .brand *,#brandList button *{pointer-events:none}
+nav .brand:active,#brandList button:active{transform:scale(.98)}
+.modelHead{gap:7px;white-space:nowrap}
+/* 提示只沿按钮内缘流动，文字和图标始终留在原位。 */
+nav .brand:before{content:"";position:absolute;inset:0;pointer-events:none;padding:1.5px;border-radius:inherit;
+ background:linear-gradient(115deg,transparent 34%,#40caff70 43%,#a6faff 50%,#5991ff80 57%,transparent 66%) 100% 0 / 340% 100%;
+ mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;opacity:0}
+nav .brand:not(.visited):before{animation:edgeLight 3.2s ease-in-out 2}
+nav .brand:hover:before,nav .brand:focus-visible:before{animation:edgeLight 1.8s ease-out 1}
+@keyframes edgeLight{0%{background-position:100% 0;opacity:0}20%,60%{opacity:1}90%,100%{background-position:0 0;opacity:0}}
+@media(prefers-reduced-motion:reduce){nav .brand:before{animation:none!important}}
+nav .brand:hover,nav .brand[aria-expanded=true]{background:#303744}
+nav button.on{background:color-mix(in srgb,var(--brand-color,#f60) 11%,#232734);color:color-mix(in srgb,var(--brand-color,#f60) 50%,white)}
+#brandDialog{padding:0;width:275px;max-height:calc(100vh - 28px);margin:14px auto auto 94px;border:none;border-radius:20px;color:var(--ink);box-shadow:0 15px 60px #17274138,0 0 0 1px #1727410b}
+#brandDialog::backdrop{background:rgba(22,34,52,.12)}
+.brandSheet{display:flex;flex-direction:column;padding:15px 11px 13px;max-height:calc(100vh - 28px)}
+.brandSheet>.row{flex:none;margin:0 9px;justify-content:center;position:relative}
+.brandSheet .grow{display:none}
+#brandTitle{text-align:center;line-height:28px}
+#brandClose{position:absolute;right:0;display:grid;place-content:center;background:#f2f4f7;color:#536077;width:28px;height:28px;border-radius:50%;font:21px Arial}
+#brandClose:hover{background:#e0e5eb}
+#brandList{list-style:none;margin:10px 0 0;padding:0}
+#brandList button{width:100%;height:clamp(42px,7.5vh,62px);display:grid;grid-template-columns:54px 1fr 54px;justify-items:center;gap:0;border-radius:11px;padding:0 8px;color:#202734;font-size:16px}
+#brandList b{grid-column:2;text-align:center;font-weight:750;letter-spacing:.25px}
+#brandList [data-maker=oneplus] b{font-weight:900;font-size:18px;letter-spacing:1px}
+#brandList li+li{margin-top:2px}
+#brandList button{background:#f8f9fb}
+#brandList button:hover{background:#edf1f7}
+#brandList button[aria-pressed=true]{color:var(--brand-ink);background:color-mix(in srgb,var(--brand-ink) 8%,white)}
+#brandList button:focus-visible{outline-color:var(--brand-ink)}
+.brandIcon{display:block;height:clamp(38px,6.5vh,52px);aspect-ratio:1}
+.brandIcon img,.brandIcon svg{display:block;width:100%;height:100%}
+@media(max-height:640px){.brandSheet{padding:8px}.brandSheet #brandList{margin:5px 0}}
+#heading{font-size:16px}
+#library .get{color:var(--accent);background:var(--wash)}
+#library .get:hover,#library .expanded .get:not(.outside){background:var(--accent);color:white}
+#library .get.outside{color:#4b5c73;background:#edf1f6;font-size:12px}
+#library .get.outside:hover{color:#fff;background:#465975}
+#library .model.on{color:var(--accent);background:var(--wash)}
+#library .record.expanded{background:color-mix(in srgb,var(--wash) 30%,white)}
+#library .record.expanded .details i{color:var(--accent)}
+#library .details small{white-space:normal;overflow-wrap:anywhere}
+#library .details{padding:9px 0}
+#library .route-panel{overflow-wrap:anywhere}
+.route-panel.outside{font-size:12px;line-height:1.7;color:var(--gray)}
+.origin{margin-left:12px;text-decoration:underline}
+.badge.archive{background:#edf1f6;color:#516079}
+#library input[type=checkbox]{accent-color:var(--accent)}
+#library .version .badge{white-space:nowrap}
+#library .route{font-size:12px;overflow-wrap:anywhere;white-space:normal}
+#syncState{font-size:12px;text-align:right}
+@media(max-height:660px){nav .brand{margin:0;padding:0 0 4px}nav .brand .brandIcon,nav .brand img,nav .brand svg{width:48px;height:48px}}

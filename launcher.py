@@ -7,10 +7,11 @@ import traceback
 
 
 def check_bundle(root):
-    required = ("web/index.html", "web/app.css", "web/app.js", "web/queue.js", "web/starter.json",
+    required = ("web/index.html", "web/app.css", "web/app.js", "web/queue.js", "web/starter.json", "web/brands.js", "web/brands.css", "web/vendors.json",
                 "web/donate/alipay.jpg", "web/donate/wechat.jpg",
                 "web/fonts/inter-frozen-medium.otf", "web/fonts/source-han-sans-cn-medium.otf",
-                "web/fonts/license.txt", "assets/logo.ico", "assets/logo_128.png", "PySide6/QtWebEngineProcess.exe")
+                "web/fonts/flags.woff2", "web/fonts/flags-LICENSE.md",
+                "web/fonts/license.txt", "assets/xiaomi.png", "assets/logo.ico", "assets/logo_128.png", "PySide6/QtWebEngineProcess.exe")
     for rel in required:
         path = root / rel
         if not path.is_file() or not path.stat().st_size:
@@ -35,8 +36,8 @@ def run():
         if len(sys.argv) == 1 and os.name == "nt" and os.getenv("QT_QPA_PLATFORM") != "offscreen":
             import ctypes
             ctypes.windll.user32.MessageBoxW(
-                None, "请完整解压安装包，保留 MiRom.exe 旁的 _internal 文件夹。\n"
-                "若问题仍存在，可查看启动日志\n" + str(file), "MiRom 无法启动", 16)
+                None, "请完整解压安装包，保留 白熊下载器.exe 旁的 _internal 文件夹。\n"
+                "若问题仍存在，可查看启动日志\n" + str(file), "白熊下载器 无法启动", 16)
         return 1
 
 

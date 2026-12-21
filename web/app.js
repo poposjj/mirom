@@ -23,8 +23,8 @@ const svg = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const icon = n => '<i>'+svg(n)+'</i>'
 all('[data-i]').forEach(n=>n.innerHTML=svg(n.dataset.i))
 const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const norm = t => t.toLowerCase().replace(/xiaomi|小米/g,'mi').replace(/红米/g,'redmi').replace(/至尊版/g,'ultra').replace(/平板/g,'pad').replace(/[^\p{L}\p{N}+]/gu,'')
-const kinds={fastboot:'线刷包',recovery:'卡刷包',ota:'增量包'}
+const norm = t => t.toLowerCase().replace(/xiaomi|小米/g,'mi').replace(/红米/g,'redmi').replace(/至尊版/g,'ultra').replace(/平板/g,'pad').replace(/一加/g,'oneplus').replace(/华为/g,'huawei').replace(/荣耀/g,'honor').replace(/真我/g,'realme').replace(/[^\p{L}\p{N}+]/gu,'')
+const kinds={fastboot:'线刷包',recovery:'卡刷包',ota:'增量包',archive:'存档',component:'组件'}
 const clock = n => new Date(n*1000).toTimeString().slice(0,5)
 const hms = n => {
  if(!(n>=0) || !isFinite(n))return '—'
@@ -33,7 +33,7 @@ const hms = n => {
 }
 const bytes = n => n>=1073741824 ? (n/1073741824).toFixed(2)+' GB' : (n/1048576).toFixed(1)+' MB'
 const rate = n => n>=1 ? n.toFixed(2)+' MB/s' : Math.round(n*1024)+' KB/s'
-const lineTitle = tag=>({bigota:'BigOTA',hugeota:'HugeOTA',cdnorg:'CDN 原站',aliyun:'阿里云',bn:'BN'}[tag] || tag)
+const lineTitle = tag=>/^cdn-\d+$/.test(tag)?'线路 '+tag.slice(4):({archive:'公开网盘',official:'厂商直链',bigota:'BigOTA',hugeota:'HugeOTA',cdnorg:'CDN 原站',aliyun:'阿里云',bn:'BN'}[tag] || tag)
 let bridge, models=[], prefs={favorites:[]}, current, page='', rows=[], expanded='', filter='all', favorites=false
 let routes=new Map(), indexWarning='', pageWarning='', tab='library', task=null, toastTimer, syncing=false
 // 在本次运行中标记新增项。首次显示某个列表时没有可比较的基准。
@@ -92,7 +92,7 @@ function renderDevices(){
  $('count').textContent=visible.length
  $('models').innerHTML=visible.map(d=>{
    const selected=current?.code===d.code
-   return '<button class="model '+(selected?'on':'')+'" data-code="'+esc(d.code)+'" title="'+esc(d.name)+'"><span class="device">'+icon(/pad|平板/i.test(d.name)?'pad':'phone')+'</span><span><b>'+esc(d.name)+'</b><small>'+esc(d.code)+'　·　'+d.regions.length+' 个地区</small></span>'+(addedModels.has(d.code)?badge:prefs.favorites.includes(d.code)?'<i class="filled">'+svg('star')+'</i>':selected?icon('chev'):'')+'</button>'
+   return '<button class="model '+(selected?'on':'')+'" data-code="'+esc(d.code)+'" title="'+esc(d.name)+'"><span class="device">'+icon(/pad|平板/i.test(d.name)?'pad':'phone')+'</span><span><b>'+esc(d.name)+'</b><small>'+esc(d.display||d.code)+'　·　'+(d.display==='第三方存档'?'按型号查看':plusFamily()?'版本目录':d.regions.length+' 个地区')+'</small></span>'+(addedModels.has(d.code)?badge:prefs.favorites.includes(d.code)?'<i class="filled">'+svg('star')+'</i>':selected?icon('chev'):'')+'</button>'
  }).join('')||'<div class="empty">'+(favorites&&!q?'点机型名旁的星标即可收藏':'未找到机型，可尝试输入设备代号')+'</div>'
  $('fav').classList.toggle('filled',prefs.favorites.includes(current?.code))
  $('fav').title=$('fav').classList.contains('filled')?'取消收藏':'收藏当前机型'
@@ -104,13 +104,13 @@ function choose(device,target,fresh=false){
  const region=device.regions.find(r=>r.page===target)||device.regions[0]
  const change=page!==region.page
  page=region.page
- $('region').innerHTML=device.regions.map(r=>'<option value="'+esc(r.page)+'">'+esc(r.name)+(addedRegions.has(r.page)?' · 新增':'')+'</option>').join('')
+ $('region').innerHTML=device.regions.map(r=>'<option value="'+esc(r.page)+'">'+esc(regionText(r.name))+(addedRegions.has(r.page)?' · 新增':'')+'</option>').join('')
  $('region').value=page
  $('name').textContent=device.name
  $('name').title=device.name
- $('code').textContent='设备代号  '+device.code+'　·　'+device.regions.length+' 个地区'
+ $('code').textContent=device.display?device.display+'　·　'+(device.display==='第三方存档'?'请核对设备型号与地区':plusFamily()?'正在读取版本':device.regions.length+' 个地区'):'设备代号  '+device.code+'　·　'+device.regions.length+' 个地区'
  if(change){
-   rows=[]; expanded='';filter='all';pageWarning=''
+   rows=[]; expanded='';filter='all';market='全部地区';pageWarning=''
    $('version').value=''
    $('versions').innerHTML='<div class="empty">正在同步版本记录…</div>'
    $('rowCount').textContent=''
@@ -124,6 +124,8 @@ function choose(device,target,fresh=false){
 }
 function panel(r){
  const info=routes.get(r.file)
+ const cloud=info?.backup?'<button class="text cloudBackup">夸克网盘备用 ↗</button>':''
+ if(isExternal(r))return '<div class="route-panel outside"><div class="file">'+esc(r.kind==='archive'&&r.version==='查看来源页'?'':r.file)+'</div><div>'+esc(r.note||info?.note)+'。点击“来源页”将在浏览器中打开。'+cloud+'</div></div>'
  let detail=''
  if(info?.error) detail='<span>'+esc(info.error)+'</span><button class="text reload">重新读取</button>'
  else if(!info) detail='正在读取下载线路…'
@@ -136,35 +138,42 @@ function panel(r){
     return '<span class="route '+(best?'best':'')+'" title="'+esc(line.host)+'">'+esc(lineTitle(line.tag)+suffix)+(addedLines.has(routeKey(r.file,line))?badge:'')+'</span>'
   }).join('')
  }
- return '<div class="route-panel"><div class="file">'+esc(r.file)+'</div><div class="lines">'+detail+'</div><div class="hint">'+(info?.warning?'当前显示缓存。':'')+(info?.md5?'完整 MD5 可用。':'')+'下载时自动比较线路，测速分片会保留在文件中。</div></div>'
+ return '<div class="route-panel"><div class="file">'+esc(r.file)+'</div><div class="lines">'+detail+'</div><div class="hint">'+(info?.warning?'当前显示缓存。':'')+(info?.sha256?'下载后校验 SHA-256。':info?.md5?'完整 MD5 可用。':'')+(r.drive?'第三方公开镜像，受网盘配额限制。':r.origin?esc(r.origin)+' · ':'')+(!info?.routes?.length?'':info.routes.length===1?'单线路分段下载，按实际速度调整连接。':'下载时自动比较可用线路，测速分片计入进度。')+(r.brand?'<button class="text origin">来源页</button>':'')+cloud+'</div></div>'
 }
 function requestRoutes(r,fresh=false){
- if(!r)return
+ if(!r||r.external)return
  const old=routes.get(r.file)
  if(!fresh && old?.epoch===epoch && !old.error)return
  fresh=fresh||epoch>0
  send('routes',{page,file:r.file,fresh})
 }
+const hasDirect=r=>!isExternal(r)&&!!(routes.get(r.file)?.routes?.length||r.known)
 function visibleRows(){
  const q=norm($('version').value)
- return rows.filter(r=>(filter==='all'||filter===r.kind) && norm(r.version+' '+r.file).includes(q))
+ return rows.filter(r=>(!marketFilter()||market==='全部地区'||r.region===market||r.markets?.includes(market))&&(filter==='all'||filter===r.kind||filter==='direct'&&hasDirect(r)) && norm(r.version+' '+r.file+' '+r.channel).includes(q))
 }
 function renderVersions(){
  const list=visibleRows()
- $('rowCount').textContent=list.length+' 个刷机包'
+ $('rowCount').textContent=list.length+(rows.some(r=>r.kind==='component')?' 个组件':plusFamily()||rows[0]?.kind==='archive'?' 条记录':' 个刷机包')
+ const direct=!miFamily()&&rows.some(hasDirect)&&(plusFamily()||rows.some(isExternal))
+ if(filter==='direct'&&!direct){filter='all';return updateList()}
+ document.querySelector('[data-kind="direct"]').hidden=!direct
  all('[data-kind]').forEach(b=>b.classList.toggle('on',b.dataset.kind===filter))
  const offset=$('versions').scrollTop
  $('versions').innerHTML=list.map(r=>{
   const open=expanded===r.file
   const name=esc(r.version)
-  const busy=inProgress(r.file)
-  return '<article class="record '+(open?'expanded':'')+'" data-file="'+esc(r.file)+'"><div class="cols version"><input class="pick" type="checkbox" aria-label="选择 '+name+' '+kinds[r.kind]+'" '+(busy?'disabled':cart.has(r.file)?'checked':'')+'><button class="details" aria-expanded="'+open+'" title="查看文件和所有下载线路">'+icon('chev')+'<span><b>'+name+'</b><small>'+(addedFiles.has(r.file)?badge:'')+'Android '+esc(r.android)+' · '+esc(r.channel)+'</small></span></button><span class="badge '+r.kind+'">'+kinds[r.kind]+'</span><span>'+esc(r.size)+'</span><span>'+esc(r.date)+'</span><button class="get">'+icon('down')+(busy?'查看':'下载')+'</button></div>'+(open?panel(r):'')+'</article>'
+  const busy=inProgress(r.file), outside=isExternal(r), pending=vendorWait.has(r.file)
+  const label=r.android?'Android '+esc(r.android)+' · ':''
+  const badgeText=outside?'来源页':hasDirect(r)?'直链':kinds[r.kind]
+  return '<article class="record '+(open?'expanded':'')+'" data-file="'+esc(r.file)+'"><div class="cols version"><input class="pick" type="checkbox" aria-label="选择 '+name+' '+kinds[r.kind]+'" '+(busy||outside?'disabled':cart.has(r.file)||pending?'checked':'')+'><button class="details" aria-expanded="'+open+'" title="查看文件和所有下载线路">'+icon('chev')+'<span><b>'+name+'</b><small>'+(addedFiles.has(r.file)?badge:'')+label+esc(r.channel)+'</small></span></button><span class="badge '+r.kind+'">'+(r.brand&&plusFamily()?badgeText:kinds[r.kind])+'</span><span>'+esc(r.size)+'</span><span>'+esc(r.date)+'</span><button class="get '+(outside?'outside':'')+'" '+(pending?'disabled':'')+'>'+(outside?'来源页 ↗':pending?'核对中':icon('down')+(busy?'查看':'下载'))+'</button></div>'+(open?panel(r):'')+'</article>'
  }).join('') || '<div class="empty">没有符合条件的版本</div>'
  $('versions').scrollTop=offset
  reflectCart()
 }
 function updateList(){
- const r=visibleRows()[0]
+ const choices=visibleRows()
+ const r=choices[0]
  expanded=r?.file||''
  requestRoutes(r)
  renderVersions()
@@ -179,8 +188,37 @@ function reflectSettings(){
  $('limitRow').hidden=!prefs.limit
  $('limit').value=prefs.limit||2
 }
+let cloudCheck=null
+function submitFiles(entries,batch=false){
+ const items=entries.map(({page,row,retry})=>({page,file:row.file,retry,drive:row.drive}))
+ const commit=()=>batch?send('batch',{items}):send('start',items[0])
+ const archives=items.filter(x=>x.drive)
+ if(!archives.length)return commit()
+ if(cloudCheck||$('confirmArchive').open)return notify('正在核对上次选择的网盘文件')
+ cloudCheck={archives,commit}
+ notify('正在核对网盘下载权限…')
+ send('checkCloud',{items:archives})
+}
+function finishCloud(direct){
+ if(!cloudCheck)return
+ const {archives,commit}=cloudCheck
+ cloudCheck=null
+ for(const item of archives)if(direct.includes(item.drive))item.directCloud=item.drive
+ const confirm=archives.filter(x=>!x.directCloud)
+ if(!confirm.length)return commit()
+ const dialog=$('confirmArchive')
+ $('archiveCount').textContent=confirm.length===1?confirm[0].file:'本次选择中有 '+confirm.length+' 份存档需要确认。'
+ $('getArchive').onclick=()=>{
+   for(const item of confirm)item.archiveConfirmed=item.drive
+   dialog.close()
+   commit()
+ }
+ $('backArchive').onclick=()=>dialog.close()
+ dialog.onclose=()=>{$('getArchive').onclick=null}
+ dialog.showModal()
+}
 function start(row,regionPage){
- send('start',{page:regionPage,file:row.file})
+ submitFiles([{page:regionPage,row}])
 }
 function results(){
  const max=Math.max(1,...task.speed.map(s=>s.stall_kbps||0))
@@ -213,21 +251,29 @@ function outcome(task,r){
  return r.error || (r.cancelled?(r.resumable?'下次将自动续传':'任务已停止'):
    r.mode==='verify_only'&&!r.ok?'同名文件未通过校验，已保留原件。请更换目录或移走原件。':
    r.verification==='failed'?'校验失败，请勿使用该文件。':
-   r.ok?(r.verification==='passed'?(r.full_md5?'完整 MD5 一致':'文件名 MD5 前缀一致'):'文件已保存，缺少可核对的 MD5'):
+   r.ok?(r.verification==='passed'?(r.full_sha256?'SHA-256 一致':r.full_md5?'完整 MD5 一致':'文件名 MD5 前缀一致'):'文件已保存，来源未提供可核对的校验值'):
    task.speed.length&&!task.speed.some(x=>x.ok)?'所有线路均不可用，请稍后重试。':'请查看下方任务日志')
 }
 function message(raw){
  const e=JSON.parse(raw)
  switch(e.type){
+ case 'cloudChecked':finishCloud(e.direct);break
  case 'init':
    prefs=e.prefs
+   countries=e.countries||{}
+   initBrands()
    restoreHistory(e.history||[])
    $('ver').textContent=$('aboutVer').textContent='v'+e.version
    reflectSettings();break
  case 'preferences':
    prefs=e.prefs;reflectSettings();renderDevices();break
  case 'index':{
-   const before=page||prefs.last
+   if(e.brand&&e.brand!==maker)break
+   const before=page||prefs.last_by_brand?.[maker]||(maker==='xiaomi'?prefs.last:'')
+   e.devices=e.devices.filter(belongs)
+   if(!e.devices.length){
+     indexWarning='暂无该品牌的机型记录，请刷新';syncing=false;syncNote();renderDevices();break
+   }
    if(!e.cached&&!e.warning){
      epoch++
      checkedPages.clear()
@@ -238,10 +284,10 @@ function message(raw){
        else for(const r of d.regions)if(!prior.regions.some(v=>v.page===r.page))addedRegions.add(r.page)
      }
    }
-   models=e.devices.map(d=>({...d,key:norm(d.name),alias:norm([d.name,d.code,d.regions[0].page].join(' '))}))
-   const pick=models.find(d=>d.regions.some(r=>r.page===before))||models.find(d=>d.code==='pudding')||models[0]
+   models=e.devices.map(d=>({...d,key:norm(d.name),alias:norm([d.name,d.code,...(d.aliases||[]),d.regions[0].page].join(' '))}))
+   const pick=models.find(d=>d.regions.some(r=>r.page===before))||models.find(d=>d.code===makers[maker][3]||d.name===makers[maker][3])||models[0]
    models.sort((a,b)=>Number(b.code===pick.code)-Number(a.code===pick.code)||Number(addedModels.has(b.code))-Number(addedModels.has(a.code)))
-   $('syncState').textContent='XiaomiROM · '+(e.cached||e.warning?'本地缓存':'同步于 '+clock(e.stamp))
+   $('syncState').textContent=(e.source||'XiaomiROM')+' · '+(e.cached||e.warning?'本地缓存':'同步于 '+clock(e.stamp))
    indexWarning=e.warning||''
    syncNote()
    syncing=!e.cached
@@ -257,6 +303,9 @@ function message(raw){
      if(previous)for(const row of e.rows)if(!previous.has(row.file))addedFiles.add(row.file)
    }
    rows=e.rows
+   regionOptions()
+   for(const kind of ['recovery','fastboot'])document.querySelector('[data-kind="'+kind+'"]').hidden=plusFamily()||!miFamily()&&!rows.some(r=>r.kind===kind)
+   if(filter!=='all'&&filter!=='direct'&&!rows.some(r=>r.kind===filter))filter='all'
    previousVersions.set(page,new Set(rows.map(row=>row.file)))
    document.querySelector('[data-kind="ota"]').hidden=!rows.some(r=>r.kind==='ota')
    if(!rows.some(r=>r.file===expanded))updateList()
@@ -277,15 +326,19 @@ function message(raw){
        if(!keys.has(key))addedLines.add(key)
      }
    }
+   if(e.forTask&&previous?.backup)e.backup=true
    e.epoch=epoch
    routes.set(e.file,e)
+   if(!e.forTask&&(!e.cached||e.warning||e.snapshot))checkedVendor(e.file,!e.external&&e.routes.length>0&&!e.warning)
+   if(e.external&&cart.delete(e.file))reflectCart()
    if(e.forTask && transfers.has(e.id))transfers.get(e.id).lines=e.routes
-   if(e.file===expanded)renderVersions()
+   if(e.file===expanded||plusFamily()&&rows.some(r=>r.file===e.file))renderVersions()
    if(task && e.file===task.row.file)results()
    document.body.dataset.ready='yes'
    break
  }
  case 'failure':
+   if(e.action==='index'&&e.path!==(miFamily()?'/series/':'@'+maker))return
    if(e.action==='index'){
      indexWarning=e.message;syncing=false;$('syncState').textContent='同步失败'
      if(!models.length)$('models').textContent='暂无机型，请刷新'
@@ -293,7 +346,7 @@ function message(raw){
      syncing=false;pageWarning=e.message
      if(!rows.length)$('versions').innerHTML='<div class="empty">请切换地区或点击下方刷新</div>'
    }else if(e.action==='routes'){
-     routes.set(e.file,{error:e.message});renderVersions()
+     routes.set(e.file,{error:e.message});checkedVendor(e.file,false);renderVersions()
    }
    syncNote();break
  case 'queued':acceptJobs(e);break
@@ -399,7 +452,10 @@ $('models').onclick=e=>{
 }
 $('query').oninput=()=>{renderDevices();$('models').scrollTop=0}
 $('query').onkeydown=e=>{if(e.key==='Enter')$('models').querySelector('button')?.click()}
-$('region').onchange=()=>choose(current,$('region').value)
+$('region').onchange=()=>{
+ if(marketFilter()){market=$('region').value;updateList()}
+ else choose(current,$('region').value)
+}
 $('fav').onclick=()=>current&&send('favorite',{code:current.code})
 for(const id of ['stars','all'])$(id).onclick=()=>{
  favorites=id==='stars';$('stars').classList.toggle('on',favorites);$('all').classList.toggle('on',!favorites);renderDevices()
@@ -411,7 +467,13 @@ $('versions').onclick=e=>{
  if(!article)return
  const r=rows.find(r=>r.file===article.dataset.file)
  if(e.target.closest('.pick')){selectRow(r,e.target.checked);reflectCart();return}
- if(e.target.closest('.get'))return inProgress(r.file)?openDetail(byFile.get(r.file).id,true):start(r,page)
+ if(e.target.closest('.cloudBackup'))return send('backup',{page,file:r.file})
+ if(e.target.closest('.origin')||(isExternal(r)&&e.target.closest('.get')))return send('source',{page,file:r.file})
+ if(e.target.closest('.get')){
+   if(inProgress(r.file))return openDetail(byFile.get(r.file).id,true)
+   if(plusFamily()&&!routes.get(r.file)?.routes?.length){expanded=r.file;checkVendor(r,'start');renderVersions();return}
+   return start(r,page)
+ }
  if(e.target.closest('.reload')){requestRoutes(r,true);renderVersions();return}
  if(!e.target.closest('.version'))return
  expanded=expanded===r.file?'':r.file
@@ -426,7 +488,7 @@ $('refresh').onclick=()=>{
 }
 $('pause').onclick=()=>send('pause',{id:task.id})
 $('cancel').onclick=()=>send('cancel',{id:task.id})
-$('retry').onclick=()=>send('start',{retry:task.id,page:task.page,file:task.row.file})
+$('retry').onclick=()=>submitFiles([{retry:task.id,page:task.page,row:task.row}])
 for(const id of ['reset','folder'])$(id).onclick=()=>send(id)
 all('.open').forEach(b=>b.onclick=()=>send('open',{id:!$('task').hidden&&tab!=='settings'?task?.id:null}))
 $('limiter').onchange=()=>{

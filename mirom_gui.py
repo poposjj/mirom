@@ -644,7 +644,7 @@ class StageIndicator(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self.dots, self.labs, self.bars = [], [], []
-        for i, (k, name) in enumerate(STAGES):
+        for i, (_key, name) in enumerate(STAGES):
             d = QLabel(str(i + 1))
             d.setFixedSize(24, 24)
             d.setAlignment(Qt.AlignCenter)

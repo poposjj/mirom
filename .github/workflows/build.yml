@@ -56,7 +56,12 @@ jobs:
         run: python mirom.py --selftest
 
       - name: 目录解析、资源缺失和增量同步
-        run: python tests/test_catalog.py
+        run: |
+          python tests/test_catalog.py
+          if ($LASTEXITCODE -ne 0) { throw '小米目录测试未通过' }
+          python tests/test_vendors.py
+          if ($LASTEXITCODE -ne 0) { throw '品牌目录测试未通过' }
+          python tests/test_feeds.py
 
       - name: 分片复用、并发调整与跨线路限速
         run: python tests/test_adaptive.py
@@ -109,8 +114,8 @@ jobs:
       # 打包完立刻从产物本身再验一遍, 而不是只信构建没报错。
       - name: 验证产物
         run: |
-          $exe = "dist\MiRom\MiRom.exe"
-          if (-not (Test-Path $exe)) { throw "没有生成 MiRom.exe" }
+          $exe = "dist\白熊下载器\白熊下载器.exe"
+          if (-not (Test-Path $exe)) { throw "没有生成 白熊下载器.exe" }
           $vi = (Get-Item $exe).VersionInfo
           Write-Host "公司: $($vi.CompanyName)"
           Write-Host "说明: $($vi.FileDescription)"
@@ -129,16 +134,16 @@ jobs:
           }
           Write-Host "内嵌图标帧数: $n"
           if ($n -lt 5) { throw "图标帧数不足 ($n), 任务栏图标会糊" }
-          $empty = Get-ChildItem "dist\mirom\_internal\assets" | Where-Object { $_.Length -eq 0 }
+          $empty = Get-ChildItem "dist\白熊下载器\_internal\assets" | Where-Object { $_.Length -eq 0 }
           if ($empty) { throw "assets 里有 0 字节文件: $($empty.Name -join ', ')" }
           Write-Host "产物验证通过"
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: mirom-win64
+          name: whitebear-win64
           path: |
-            dist/mirom-*-win64.zip
+            dist/白熊下载器-*-win64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -147,23 +152,41 @@ jobs:
         if: >-
           startsWith(github.ref, 'refs/tags/v') || inputs.make_release ||
           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-           startsWith(github.event.head_commit.message, 'release: mirom v'))
+           startsWith(github.event.head_commit.message, 'release: whitebear v'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = python -c "import mirom; print(mirom.VERSION)"
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式错误" }
           $tag = "v$version"
+          $subject = git log -1 --format=%s
+          $betaTag = "$tag-beta.1"
+          $beta = ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ceq $betaTag) -or
+                  ($env:GITHUB_REF_TYPE -eq "branch" -and $subject -ceq "release: whitebear $betaTag")
+          if ($beta) { $tag = $betaTag }
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne $tag) {
             throw "标签和源码版本不一致"
           }
-          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF_TYPE -eq "branch") {
-            $subject = git log -1 --format=%s
-            if ($subject -cne "release: mirom $tag") { throw "提交标题和源码版本不一致" }
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF_TYPE -eq "branch" -and
+              $subject -cne "release: whitebear $tag") {
+            throw "提交标题和源码版本不一致"
           }
-          $zip = Get-Item "dist/mirom-$version-win64.zip" -ErrorAction Stop
+          $zip = Get-Item "dist/白熊下载器-$version-win64.zip" -ErrorAction Stop
+          python -m zipfile -t $zip.FullName
+          if ($LASTEXITCODE -ne 0) { throw "压缩包损坏" }
           $notes = python -c "from pathlib import Path; import mirom; print(Path('CHANGELOG.md').read_text(encoding='utf8').split('## ['+mirom.VERSION+']',1)[1].split('\n## [',1)[0].strip())"
-          if ($LASTEXITCODE -ne 0) { throw "缺少更新日志" }
+          if ($LASTEXITCODE -ne 0 -or -not $notes) { throw "缺少更新日志" }
           $notes | Set-Content -LiteralPath release-notes.md -Encoding utf8
-          gh release create $tag $zip.FullName --target $env:GITHUB_SHA --title "MiRom $tag · 固件库与批量下载" --notes-file release-notes.md
+          $options = @()
+          $title = "白熊下载器 $version"
+          if ($beta) {
+            $options = @('--prerelease','--latest=false')
+            $title += " Beta 1"
+          }
+          $file = "WhiteBear-Downloader-$($tag.Substring(1))-win64.zip"
+          $package = Join-Path $zip.DirectoryName $file
+          Copy-Item -LiteralPath $zip.FullName -Destination $package
+          $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content -LiteralPath "$package.sha256" -Encoding ascii
+          gh release create $tag $package "$package.sha256" --target $env:GITHUB_SHA --title $title --notes-file release-notes.md @options
           if ($LASTEXITCODE -ne 0) { throw "发布失败，请检查是否已有同名版本" }

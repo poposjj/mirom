@@ -1,4 +1,4 @@
-"""mirom 3 桌面入口。本机 HTTP 服务只提供静态资源，操作通过窗口专属的 Qt 通道传递。"""
+"""白熊下载器 4 桌面入口。本机 HTTP 服务只提供静态资源，操作通过窗口专属的 Qt 通道传递。"""
 import argparse
 import contextlib
 import io
@@ -14,6 +14,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import mirom as M
+import vendors
+import feeds
 from transfers import TransferPool
 from catalog import Catalog, INDEX, read_json, save_json
 from PySide6.QtCore import QFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
@@ -57,10 +59,13 @@ def serve():
         "/": ("text/html;charset=utf-8", (WEB / "index.html").read_bytes()),
         "/queue.js": ("text/javascript;charset=utf-8", (WEB / "queue.js").read_bytes()),
         "/app.js": ("text/javascript;charset=utf-8", (WEB / "app.js").read_bytes()),
+        "/brands.js": ("text/javascript;charset=utf-8", (WEB / "brands.js").read_bytes()),
+        "/brands.css": ("text/css;charset=utf-8", (WEB / "brands.css").read_bytes()),
         "/app.css": ("text/css;charset=utf-8", (WEB / "app.css").read_bytes()),
         "/qt.js": ("text/javascript;charset=utf-8", bytes(channel.readAll())),
-        "/logo.png": ("image/png", (ROOT / "assets/logo_128.png").read_bytes()),
+        "/xiaomi.png": ("image/png", (ROOT / "assets/xiaomi.png").read_bytes()),
     }
+    files["/fonts/flags.woff2"] = ("font/woff2", (WEB / "fonts/flags.woff2").read_bytes())
     for image in ("alipay.jpg", "wechat.jpg"):
         files["/donate/" + image] = ("image/jpeg", (WEB / "donate" / image).read_bytes())
     for font in ("inter-frozen-medium.otf", "source-han-sans-cn-medium.otf"):
@@ -96,7 +101,10 @@ def load_preferences(path):
                 limit=limit if type(limit) in (int, float) and 0 <= limit <= 10000 else 0,
                 favorites=[s for s in data.get("favorites", []) if isinstance(s, str)]
                 if isinstance(data.get("favorites"), list) else [],
-                last=str(data.get("last", "")))
+                last=str(data.get("last", "")),
+                last_by_brand={k:v for k,v in data["last_by_brand"].items()
+                               if k in vendors.BRANDS and isinstance(v,str)}
+                if isinstance(data.get("last_by_brand"),dict) else {})
 
 
 def daemon(fn):
@@ -117,6 +125,7 @@ class Download:
     stopping: bool = False
     paused: bool = False
     small: bool = False
+    direct_cloud: bool = False
 
     def info(self):
         return dict(id=self.id, row=self.row, page=self.page, title=self.title, folder=self.folder,
@@ -148,6 +157,11 @@ class Bridge(QObject):
         self.pref_file = data / "preferences.json"
         self.prefs = load_preferences(self.pref_file)
         self.seed = read_json(WEB / "starter.json", {})
+        self.seed.update(read_json(WEB / "vendors.json", {}))
+        self.brand = "xiaomi"
+        self.source_pages = {}
+        self.supplements = {}
+        self.backups = {}
         self.pages = {}
         self.records = {}
         self.labels = {}
@@ -177,14 +191,20 @@ class Bridge(QObject):
         self.post("preferences", prefs=self.prefs)
 
     def request_index(self, fresh):
-        self.request("index", INDEX, "", fresh)
+        path = "@"+self.brand if self.brand in vendors.SOURCES else INDEX
+        self.request("index", path, "", fresh)
 
     def request(self, kind, path, filename, fresh):
         key = (kind, path, filename)
         if key in self.pending:
             return
-        cached = self.store.cached(path + filename) or self.seed.get(path + filename)
-        if cached and (not fresh or not self.pages or self.snapshot
+        cache_key = path + ("|" if path.startswith("@") and filename else "") + filename
+        cached = self.store.cached(cache_key) or self.seed.get(cache_key)
+        sources = [path, *self.supplements.get(path, [])] if kind=="versions" else [path]
+        if len(sources)>1:
+            available = [self.store.cached(k) or self.seed.get(k) for k in sources]
+            cached = feeds.unified_versions([r for r in available if r]) if any(available) else None
+        if cached and (not fresh or kind == "index" or self.snapshot
                                           or (kind == "versions" and path not in self.records)):
             self.accept_record(kind, path, filename, cached, cached=True)
         if self.snapshot:
@@ -196,7 +216,19 @@ class Bridge(QObject):
         def work():
             try:
                 with self.pool:
-                    record = self.store.get(path, filename, fresh)
+                    if len(sources)==1:
+                        record = self.store.get(path,filename,fresh)
+                    else:
+                        records = []
+                        for source in sources:
+                            try:
+                                records.append(self.store.get(source,"",fresh))
+                            except (OSError,ValueError):
+                                fallback = self.store.cached(source) or self.seed.get(source)
+                                records.append(dict(data=fallback["data"] if fallback else [],time=0,warning="有来源暂未同步"))
+                        record = feeds.unified_versions(records)
+                        if not record["data"]:
+                            raise ValueError("未取得此地区的版本数据")
                 self.returned.emit((key, record, None))
             except Exception as e:
                 message = str(e) if isinstance(e, ValueError) else "目录同步失败，请稍后刷新"
@@ -218,18 +250,42 @@ class Bridge(QObject):
 
     def accept_record(self, kind, path, filename, record, cached=False, error=None):
         data = record["data"]
-        meta = dict(stamp=record["time"], cached=cached, warning=error or record.get("warning"))
+        meta = dict(stamp=record["time"], cached=cached, snapshot=self.snapshot, warning=error or record.get("warning"))
         if kind == "index":
-            self.pages = {r["page"]: m["code"] for m in data for r in m["regions"]}
-            self.labels = {r["page"]: m["name"] + " · " + r["name"] for m in data for r in m["regions"]}
-            self.post("index", devices=data, **meta)
+            # 只替换当前来源的映射。其它品牌的已选条目在切换后仍可提交。
+            source = vendors.vendor(path)
+            pages = {r["page"]: m["code"] for m in data for r in m["regions"]}
+            for old in self.source_pages.get(source, set()) - pages.keys():
+                self.pages.pop(old, None)
+                self.labels.pop(old, None)
+                self.supplements.pop(old,None)
+            self.source_pages[source] = set(pages)
+            self.pages.update(pages)
+            self.supplements.update({r["page"]:r.get("also",[]) for m in data for r in m["regions"]})
+            self.labels.update({r["page"]: m["name"] + (" · " + r["name"] if source not in vendors.PLUS else "")
+                                for m in data for r in m["regions"]})
+            if source == (self.brand if self.brand in vendors.SOURCES else "xiaomi"):
+                self.post("index", devices=data, path=path, brand=self.brand,
+                          source=vendors.SOURCES.get(source, "XiaomiROM"), **meta)
         elif kind == "versions":
+            hints = {r["file"]:r.get("known") for r in self.seed.get(path,{}).get("data",[]) if r.get("known")}
+            if hints:
+                data = [dict(r,known=hints[r["file"]]) if r["file"] in hints else r for r in data]
             self.records[path] = {r["file"]: r for r in data}
             self.post("versions", path=path, rows=data, **meta)
         else:
-            lines = M.listed_mirrors(data["urls"], filename)
+            backup = data.get("backup")
+            if backup and vendors.vendor(path) in vendors.PLUS and vendors.cloud_backup("]("+backup+")")==backup:
+                self.backups[(path,filename)] = backup
+            else:
+                self.backups.pop((path,filename),None)
+            meta["backup"] = (path,filename) in self.backups
+            if data.get("external"):
+                self.post("routes", file=filename, routes=[], external=True, note=data["note"], **meta)
+                return
+            lines = M.listed_mirrors(data["urls"], filename, vendors.vendor(path))
             self.post("routes", file=filename, routes=[dict(tag=m["tag"], host=m["host"]) for m in lines],
-                      md5=data.get("md5"), **meta)
+                      md5=data.get("md5"), sha256=data.get("sha256"), **meta)
 
     @property
     def busy(self):
@@ -240,6 +296,35 @@ class Bridge(QObject):
             save_json(self.history_file, self.history)
         except OSError:
             self.post("notice", message="下载记录仅在本次运行中可见")
+
+    def check_cloud(self, items):
+        # 只有用户点击下载后才探测公开网盘，不在浏览机型时预取固件。
+        selected = {}
+        for item in items:
+            row = self.records.get(item.get("page"),{}).get(item.get("file"))
+            if item.get("retry"):
+                row = next((v["row"] for v in self.history if v["id"]==item["retry"]),None)
+            if row and row.get("drive") and row["drive"]==item.get("drive"):
+                selected[row["drive"]] = row["file"]
+
+        def inspect():
+            direct = []
+            for fid, filename in selected.items():
+                if self.shutdown:
+                    return
+                if self.snapshot:
+                    continue
+                url = feeds.drive_url(fid)
+                try:
+                    with self.pool:
+                        if feeds.resolve_public(url,filename)==url:
+                            direct.append(fid)
+                except feeds.FAILURES:
+                    # 不可达时保留确认，入队后在单个任务展示具体失败原因。
+                    continue
+            if not self.shutdown:
+                self.post("cloudChecked", direct=direct)
+        daemon(inspect)
 
     def enqueue(self, items, batch=False):
         if not isinstance(items, list) or not items or self.shutdown:
@@ -255,10 +340,16 @@ class Bridge(QObject):
                 old = next((x for x in self.history if x["id"] == item["retry"]), None)
                 if old:
                     row, page, title = old["row"], old["page"], old["title"]
-            if not row or not title or row["file"].casefold() in allocated:
+            if not row or row.get("external") or not title or row["file"].casefold() in allocated:
+                continue
+            if row.get("region") and not item.get("retry"):
+                title += " · " + row["region"]
+            direct_cloud = bool(row.get("drive") and item.get("directCloud")==row["drive"])
+            if row.get("drive") and not direct_cloud and item.get("archiveConfirmed")!=row["drive"]:
                 continue
             allocated.add(row["file"].casefold())
             job = Download(uuid.uuid4().hex, row, page, title, self.prefs["folder"], group, len(accepted))
+            job.direct_cloud = direct_cloud
             accepted.append(job.info())
             self.jobs[job.id] = job
         if not accepted:
@@ -277,8 +368,10 @@ class Bridge(QObject):
         while len(self.running) < 5:
             used = [self.jobs[k].group for k in self.running]
             small = {g for g in used if all(self.jobs[k].small for k in self.running if self.jobs[k].group == g)}
-            # 新提交的独立任务优先使用下一空位，同一批次内保持选择顺序。
+            # 网盘有独立的共享配额。它只占一个文件槽，排队的存档不挡住后面的厂商直链。
+            cloud_busy = any(self.jobs[k].row.get("drive") for k in self.running)
             waiting = [j for j in self.jobs.values() if j.id not in self.running and not j.paused
+                       and not (cloud_busy and j.row.get("drive"))
                        and (used.count(j.group) < 3 or j.group in small)]
             if not waiting:
                 break
@@ -289,21 +382,39 @@ class Bridge(QObject):
 
     def lookup(self, job):
         try:
-            record = self.store.get(job.row["page"], job.row["file"], True)
-            self.returned_job.emit((job.id, "launch", record["data"]))
+            with self.pool:
+                record = feeds.file_routes(job.row,self.store.get)
+            if record["data"].get("external"):
+                raise ValueError(record["data"]["note"] + "，请在固件库查看来源页")
+            data = record["data"]
+            for field in ("drive","sha256","exact"):
+                if job.row.get(field) and data.get(field)!=job.row[field]:
+                    raise ValueError("文件标识已更新，请回到固件库刷新后重新选择")
+            if data.get("drive"):
+                if data["drive"]!=job.row.get("drive"):
+                    raise ValueError("公开镜像已变化，请重新确认")
+                url = data["urls"][0]
+                if url!=feeds.drive_url(data["drive"]):
+                    raise ValueError("公开存档标识不一致")
+                if not job.direct_cloud:
+                    data = dict(data,urls=[feeds.resolve_public(url,job.row["file"])])
+            self.returned_job.emit((job.id, "launch", data))
         except Exception as exc:
             error = str(exc) if isinstance(exc, ValueError) else "获取下载线路失败，请重试"
             self.returned_job.emit((job.id, "done", dict(error=error)))
 
     def launch(self, job, data):
         urls, md5 = data["urls"], data.get("md5")
-        lines = M.listed_mirrors(urls, job.row["file"])
-        self.post("routes", id=job.id, file=job.row["file"], md5=md5, forTask=True,
+        brand = vendors.vendor(job.row["page"])
+        lines = M.listed_mirrors(urls, job.row["file"], brand)
+        self.post("routes", id=job.id, file=job.row["file"], md5=md5, sha256=data.get("sha256"), forTask=True,
                   routes=[dict(tag=m["tag"], host=m["host"]) for m in lines])
         engine = M.MiromEngine(urls[0], outdir=job.folder, limit_mbps=self.prefs["limit"],
                                max_conns=32, single=True, system_proxy=True, protect_existing=True,
                                transfer_pool=self.bandwidth, transfer_group=job.group,
-                               catalog_urls=urls, extra_args={"md5": md5})
+                               catalog_urls=urls, catalog_brand=brand, catalog_file=job.row["file"],
+                               catalog_version=job.row["version"], catalog_sha256=data.get("sha256"),
+                               catalog_size=data.get("exact"), extra_args={"md5": md5})
         job.engine = engine
         engine.on_stage = lambda key, label, *_: self.post("stage", id=job.id, key=key, label=label)
         engine.on_progress = lambda d: self.returned_job.emit((job.id, "progress", d))
@@ -343,7 +454,7 @@ class Bridge(QObject):
         self.jobs.pop(job.id)
         self.running.discard(job.id)
         short = {k: result[k] for k in ("ok", "cancelled", "error", "mode", "resumable", "verification",
-                                        "full_md5", "selected") if k in result}
+                                        "full_md5", "full_sha256", "selected") if k in result}
         finished = int(time.time())
         self.history.insert(0, dict(**job.info(), result=short, progress=job.progress or {}, finished=finished))
         keep = set(list(dict.fromkeys(x["group"] for x in self.history))[:100])
@@ -414,22 +525,44 @@ class Bridge(QObject):
         action = msg["action"]
         page = msg.get("page", "")
         if action == "ready":
-            self.post("init", prefs=self.prefs, version=M.VERSION, history=self.history)
+            self.post("init", prefs=self.prefs, version=M.VERSION, history=self.history, countries=vendors.REGIONS)
             self.request_index(True)
             if not self.snapshot:
                 self.timer.start()
+        elif action == "brand" and msg.get("brand") in vendors.BRANDS:
+            self.brand = msg["brand"]
+            self.request_index(True)
+        elif action in ("source","backup"):
+            record = self.records.get(page, {}).get(msg.get("file"))
+            if not record or page not in self.pages or not page.startswith("@"):
+                raise ValueError("请重新选择机型")
+            if action=="backup":
+                url = self.backups.get((record["page"],record["file"]))
+                if not url:
+                    raise ValueError("该版本没有登记的备用网盘")
+            else:
+                url = vendors.source_url(record["page"])
+            if not QDesktopServices.openUrl(QUrl(url)):
+                raise ValueError("无法打开来源网页")
         elif action == "sync":
             self.request_index(True)
         elif action == "versions" and page in self.pages:
-            if self.prefs["last"] != page and not self.snapshot:
-                self.prefs["last"] = page
+            if vendors.vendor(page) != (self.brand if self.brand in vendors.SOURCES else "xiaomi"):
+                return
+            if self.prefs["last_by_brand"].get(self.brand) != page and not self.snapshot:
+                self.prefs["last_by_brand"][self.brand] = page
+                if self.brand == "xiaomi":
+                    self.prefs["last"] = page
                 self.persist()
             self.request("versions", page, "", bool(msg.get("fresh")))
-        elif action == "routes" and page in self.pages:
+        elif action == "routes":
             record = self.records.get(page, {}).get(msg.get("file"))
-            if not record:
-                raise ValueError("版本列表已更新，请重新选择")
+            if page not in self.pages or not record or record.get("external"):
+                self.post("failure", action=action, path=page, file=msg.get("file"), message="版本列表已更新，请重新选择")
+                return
             self.request(action, record["page"], record["file"], bool(msg.get("fresh")))
+        elif action=="checkCloud":
+            self.check_cloud(msg["items"])
         elif action in ("batch", "start"):
             self.enqueue(msg["items"] if action == "batch" else [msg], action == "batch")
         elif action == "clearHistory":
@@ -483,7 +616,7 @@ class Bridge(QObject):
 class Window(QMainWindow):
     def __init__(self, data, snapshot=False):
         super().__init__()
-        self.setWindowTitle(f"MiRom  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)")
+        self.setWindowTitle(f"白熊下载器  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)")
         self.setWindowIcon(QIcon(str(ROOT / "assets/logo.ico")))
         self.resize(1240, 810)
         self.setMinimumSize(900, 570)
@@ -526,8 +659,8 @@ class Window(QMainWindow):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MiRom 桌面版")
-    parser.add_argument("--version", "-V", action="version", version="MiRom " + M.VERSION)
+    parser = argparse.ArgumentParser(description="白熊下载器 桌面版")
+    parser.add_argument("--version", "-V", action="version", version="白熊下载器 " + M.VERSION)
     parser.add_argument("--selftest", "--check", action="store_true")
     parser.add_argument("--shot", metavar="PNG")
     parser.add_argument("--diag", metavar="FILE")
@@ -535,7 +668,7 @@ def main():
     if args.selftest or args.diag:
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
-            print("mirom", M.VERSION, sys.version)
+            print("白熊下载器", M.VERSION, sys.version)
             status = M.selftest()
         if sys.stdout:
             print(log.getvalue())
@@ -547,7 +680,9 @@ def main():
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
     app = QApplication([sys.argv[0]])
+    # 保留旧的本机配置目录，升级后继续读取设置、收藏和断点记录。
     app.setApplicationName("MiRom")
+    app.setApplicationDisplayName("白熊下载器")
     with contextlib.ExitStack() as stack:
         data = (Path(stack.enter_context(tempfile.TemporaryDirectory())) if args.shot else
                 Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)))
@@ -563,7 +698,7 @@ def main():
                     saved = w.view.grab().save(args.shot)
                     app.exit(0 if saved else 1)
                 w.view.page().runJavaScript(
-                    "document.body.dataset.ready==='yes' && document.fonts.size===2 && "
+                    "document.body.dataset.ready==='yes' && document.fonts.size===3 && "
                     "Array.from(document.fonts).every(f=>f.status==='loaded') && "
                     "document.querySelectorAll('.brand img, .pay-window img').length===3 && "
                     "Array.from(document.querySelectorAll('.brand img, .pay-window img')).every(i=>i.naturalWidth>0)",

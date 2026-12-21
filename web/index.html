@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MiRom</title>
-<link rel="icon" href="/logo.png">
+<title>白熊下载器</title>
+<link rel="icon" href="/xiaomi.png">
+<link rel="preload" href="/fonts/flags.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/inter-frozen-medium.otf" as="font" type="font/otf" crossorigin>
 <link rel="preload" href="/fonts/source-han-sans-cn-medium.otf" as="font" type="font/otf" crossorigin>
-<link rel="stylesheet" href="/app.css">
-<script defer src="/qt.js"></script><script defer src="/queue.js"></script><script defer src="/app.js"></script>
+<link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/brands.css">
+<script defer src="/qt.js"></script><script defer src="/brands.js"></script><script defer src="/queue.js"></script><script defer src="/app.js"></script>
 </head>
 <body>
 <nav>
-  <div class="brand"><img src="/logo.png" alt="MiRom"><b>MiRom</b></div>
+  <button class="brand" id="brandButton" aria-haspopup="dialog" aria-expanded="false" aria-controls="brandDialog"><span class="brandIcon"><img src="/xiaomi.png" alt=""></span><b>小米</b></button>
   <button data-tab="library" class="on"><i data-i="grid"></i>固件库</button>
   <button data-tab="downloads"><i data-i="down"></i>下载<span id="dot" hidden></span></button>
   <div class="grow"></div>
@@ -20,10 +21,14 @@
   <button data-tab="settings"><i data-i="gear"></i>设置</button>
   <small id="ver"></small>
 </nav>
+<dialog id="brandDialog" aria-labelledby="brandTitle"><div class="brandSheet">
+  <div class="row"><h2 id="brandTitle">切换品牌</h2><div class="grow"></div><button id="brandClose" aria-label="关闭">×</button></div>
+  <ul id="brandList" class="scroll" aria-label="手机品牌"></ul>
+</div></dialog>
 <main id="library" class="page">
   <aside>
     <div class="side-head">
-      <div class="row"><h2>选择机型</h2><span id="count"></span></div>
+      <div class="row modelHead"><h2 id="heading">选择机型</h2><span id="count"></span></div>
       <label class="search"><i data-i="search"></i><input type="search" id="query" placeholder="搜索机型或代号" aria-label="搜索机型或代号" autocomplete="off"><kbd>Ctrl K</kbd></label>
       <div class="switch"><button id="all" class="on">全部机型</button><button id="stars"><i data-i="star"></i>我的收藏</button></div>
     </div>
@@ -35,13 +40,14 @@
       <div class="heading"><h1 id="name">ROM 资源库</h1><div id="code"></div></div>
       <button id="fav" class="icon" aria-label="收藏当前机型" title="收藏当前机型"><i data-i="star"></i></button>
       <div class="grow"></div>
-      <label class="picker"><i data-i="globe"></i><select id="region" aria-label="选择地区"></select><i data-i="chev"></i></label>
+      <label class="picker"><select id="region" aria-label="选择地区"></select><i data-i="chev"></i></label>
     </header>
     <div class="row filters">
       <div class="tabs" id="filters">
         <button data-kind="all" class="on">全部版本</button>
         <button data-kind="recovery">卡刷包</button>
         <button data-kind="fastboot">线刷包</button>
+        <button data-kind="direct" hidden>已知直链</button>
         <button data-kind="ota" hidden>增量包</button>
       </div>
       <span class="grow"></span>
@@ -49,7 +55,7 @@
     </div>
     <div id="warning" class="banner" hidden></div>
     <div class="table">
-      <div class="cols thead"><input type="checkbox" id="pickAll" aria-label="全选筛选结果" title="全选当前列表"><span>系统版本</span><span>类型</span><span>大小</span><span>发布日期</span><span></span></div>
+      <div class="cols thead"><input type="checkbox" id="pickAll" aria-label="全选筛选结果" title="全选当前列表"><span>系统版本</span><span>类型</span><span>大小</span><span id="dateHead">发布日期</span><span></span></div>
       <div id="versions" class="scroll"><div class="empty">正在读取版本…</div></div>
     </div>
     <div id="cartBar" class="row" hidden>
@@ -100,8 +106,8 @@
 <main id="donate" class="page single scroll" hidden>
   <section>
     <header class="thanks">
-      <img src="/logo.png" alt="" width="76" height="76">
-      <div><h1>谢谢你使用 MiRom</h1>
+      <img src="/xiaomi.png" alt="" width="76" height="76">
+      <div><h1>谢谢你使用白熊下载器</h1>
         <p>做这个小工具，是想让大家找固件时少翻几页，下载时少等一会儿。</p>
         <p>如果它帮你省了时间，欢迎请我喝杯咖啡。</p>
       </div>
@@ -120,7 +126,7 @@
         <span class="pay-zoom"><i data-i="zoom"></i>查看原图</span>
       </button>
     </div>
-    <div class="gratitude"><i data-i="heart"></i>每一份赞赏、每一条反馈，都让我更有动力把 MiRom 做得更好。谢谢你！</div>
+    <div class="gratitude"><i data-i="heart"></i>每一份赞赏、每一条反馈，都让我更有动力把白熊下载器做得更好。谢谢你！</div>
     <p class="voluntary">捐赠完全自愿，所有功能均可免费使用。</p>
     <dialog id="payDialog" aria-labelledby="payTitle">
       <div class="row"><h2 id="payTitle"></h2><span class="grow"></span><button class="plain" id="payClose" autofocus>关闭</button></div>
@@ -143,10 +149,16 @@
     </div>
     <div class="explain"><i data-i="check"></i>自动选择下载线路，代理跟随系统。有校验值时自动核对文件。</div>
     <p id="locked" hidden>全部任务结束后可以修改设置。</p>
-    <div class="about">MiRom <span id="aboutVer"></span>　·　by poposjj　·　固件索引来自 XiaomiROM.com</div>
+    <div class="about">白熊下载器 <span id="aboutVer"></span>　·　by poposjj　·　固件库按品牌标注来源</div>
   </section>
 </main>
 
+<dialog id="confirmArchive" aria-labelledby="archiveTitle">
+  <h2 id="archiveTitle">下载第三方存档？</h2>
+  <p id="archiveCount"></p>
+  <p>Google 云端硬盘可能无法扫描这些大文件。请核对型号、地区和文件来源，确认信任后再下载。</p>
+  <div class="row"><div class="grow"></div><button id="backArchive" class="plain" autofocus>返回</button><button id="getArchive" class="primary">确认下载</button></div>
+</dialog>
 <dialog id="confirmStop"><h2>取消这个批次？</h2><p>保留已下载的文件和可用断点，其他任务继续。</p><div class="row"><div class="grow"></div><button id="keepBatch" class="plain">返回</button><button id="stopBatch" class="primary">取消本批</button></div></dialog>
 <dialog id="confirmClear"><h2>清空下载记录？</h2><p>仅清除已结束的任务记录。保留下载文件和断点。</p><div class="row"><div class="grow"></div><button class="plain" id="keepHistory">取消</button><button id="eraseHistory" class="primary">清空记录</button></div></dialog>
 <div id="toast" role="status" hidden></div>

@@ -1,4 +1,4 @@
-"""MiRom 桌面版。用未完成的文件区间比较线路，正式传输期间用有效吞吐调节并发。"""
+"""白熊下载器桌面版。用未完成的文件区间比较线路，正式传输期间用有效吞吐调节并发。"""
 from collections import Counter, defaultdict
 import queue
 import threading
@@ -19,8 +19,12 @@ def compatible(alive, expected, rows):
     same = [pair for pair in ordered if key(pair) == key(first)]
     # 同一文件在不同 CDN 上可能有不同的 ETag。缺少预期校验值时要求相同的强 ETag。
     if not expected:
+        # 同一文件有多份副本时，优先选择相互印证最多的一组。
+        # 单个低延迟但无标识的节点不能让其它可交叉验证的线路全部失效。
+        counts = Counter(r.get("validator") for _,r in same if r.get("validator"))
+        first = max(same, key=lambda pair: counts.get(pair[1].get("validator"),1))
         validator = first[1].get("validator")
-        same = [p for p in same if p[1].get("validator") == validator] if validator else [first]
+        same = [p for p in same if p[1].get("validator")==validator] if validator else [first]
     for m, r in alive:
         if (m, r) not in same:
             rows[m["tag"]].update(ok=False, err="无法确认是同一份固件")
@@ -30,10 +34,10 @@ def compatible(alive, expected, rows):
 
 class Connections:
     """按线路记录试升收益，使用单调时钟控制再次尝试的间隔。"""
-    def __init__(self, ceiling):
+    def __init__(self, ceiling, initial=8):
         self.ceiling = max(1, min(32, ceiling))
         self.steps = sorted({min(self.ceiling, n) for n in (1, 2, 4, 8, 16, 24, 32)})
-        self.index = self.steps.index(min(self.ceiling, 8))
+        self.index = self.steps.index(min(self.ceiling, initial))
         self.deferred = {}
         self.reason = ""
         self.ready_at = 0
@@ -99,6 +103,8 @@ class AdaptivePlan:
         self.sources = compatible(alive, expected, self.rows)
         self.lock = threading.Lock()
         self.primary = self.sources[0]
+        self.vendor = self.primary.get("brand")
+        self.initial = (2 if len(self.sources) == 1 else 4) if self.vendor else 8
         self.version = 0
         self.reported = 0
         self.reused = 0
@@ -119,7 +125,12 @@ class AdaptivePlan:
     def _jobs(self, dl):
         # 队列此时只含已经核对过断点、按 UNIT 对齐的未下载区间。
         free = dl.nunit - dl.done_n
+        if free<=0:
+            return []
         copies = 2 if not dl.limiter and free >= len(self.sources) * 4 and len(self.sources) * 2 <= min(10, dl.max_conns) else 1
+        if self.vendor:
+            # 单源和多 CDN 均从每源一个可复用的分片起步。
+            copies = 1
         count = min(free, len(self.sources) * copies)
         sample = M.UNIT
         if dl.limiter:
@@ -149,7 +160,7 @@ class AdaptivePlan:
                 raise InterruptedError("已停止")
             conn.request("GET", mirror["path"], headers=M._headers(mirror, (start, end)))
             resp = conn.getresponse()
-            M._validate_range(resp, start, end, dl.size, mirror.get("validator"))
+            M._validate_range(resp, start, end, dl.size, mirror.get("validator"), brand=mirror.get("brand"))
             data = bytearray()
             while len(data) < end - start + 1:
                 if dl.stop.is_set() or time.monotonic() - begin > 8:
@@ -238,6 +249,10 @@ class AdaptivePlan:
     def begin(self, dl, resume):
         self.remaining_at_start = dl.size - resume
         self.cap = min(dl.max_conns, max(1, self.remaining_at_start // (4 * M.MB)))
+        if self.vendor:
+            self.cap = min(self.cap, 2 if self.primary["tag"]=="archive" else 8 if len(self.sources) == 1 else 16)
+            M.log("厂商线路 %d 条可复用，初始最多 %d 连接，上限 %d" %
+                  (len(self.sources), self.initial, self.cap))
         if dl.limiter:
             self.cap = min(self.cap, max(1, int(dl.limiter.rate / M.MB * 2)))
         if self.pool:
@@ -253,13 +268,15 @@ class AdaptivePlan:
         ranked = [m for m in self.sources if self.rows[m["tag"]]["ok"]]
         ranked.sort(key=lambda m: self.rows[m["tag"]].get("stall_kbps") or 0, reverse=True)
         if not ranked:
-            self.result["error"] = "所有线路均未能读取有效分片，请稍后重试"
+            reasons = [self.rows[m["tag"]].get("err") for m in self.sources]
+            self.result["error"] = (reasons[0] if len(reasons)==1 and reasons[0]
+                                    else "所有线路均未能读取有效分片，请稍后重试")
             return False
         self.sources, self.primary = ranked, ranked[0]
         cap = self.cap
         if self.pool:
             cap, self.sharing = self.pool.budget(dl)
-        self.controller = Connections(cap)
+        self.controller = Connections(cap, self.initial)
         self.trial_history[self.primary["tag"]] = self.controller.deferred
         dl.nconn = dl.nconn0 = self.controller.target
         dl.mirrors = [self.primary] * dl.nconn
@@ -317,7 +334,7 @@ class AdaptivePlan:
             reason = self.pending_reason
             self.reported = self.version
         # 只复用同线路的失败档位记录，绝不把 A 的冷却、基准和重试次数交给 B。
-        self.controller = Connections(self.controller.ceiling)
+        self.controller = Connections(self.controller.ceiling, self.initial)
         self.controller.deferred = self.trial_history.setdefault(tag, {})
         self._reset_clock(dl)
         dl.nconn = self.controller.target
@@ -373,7 +390,7 @@ class AdaptivePlan:
             if (cap, count) != (self.controller.ceiling, self.sharing):
                 self.sharing = count
                 old = self.controller
-                self.controller = Connections(cap)
+                self.controller = Connections(cap, self.initial)
                 self.controller.deferred = old.deferred
                 # 预算变化导致的速度波动不属于线路故障，不沿用旧基准。
                 allowed = min(dl.nconn, cap)

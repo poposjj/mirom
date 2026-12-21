@@ -45,7 +45,19 @@ header{min-height:58px}.heading{min-width:0}.heading h1{font-weight:650}
 .filled svg{fill:#ffb038;stroke:#e89319}
 .picker,.plain{border:1px solid #dfe3e9;display:inline-flex;align-items:center;border-radius:9px;background:#fff;padding:0 13px;height:37px;font-size:13px;flex:none;gap:8px;font-weight:500}
 .picker{position:relative;min-width:116px;padding:0;max-width:240px}
-.picker select{appearance:none;padding:0 33px 0 38px;width:100%;height:100%}.picker i{position:absolute;left:12px;color:#657186;pointer-events:none}
+@font-face{font-family:Flags;size-adjust:145%;src:url("/fonts/flags.woff2") format("woff2");unicode-range:U+1F1E6-1F1FF}
+.picker select,.picker option{font-family:Flags,var(--ui-font);white-space:nowrap}
+.picker select{appearance:none;padding:0 33px 0 13px;width:100%;height:100%;min-width:134px}
+@supports (appearance:base-select){
+ .picker select,.picker select::picker(select){appearance:base-select}
+ .picker select{align-items:center;display:flex}
+ .picker select::picker-icon{display:none}
+ .picker select::picker(select){border:1px solid var(--line,#e2e6ed);border-radius:13px;box-shadow:0 9px 28px #1a253526;margin-top:5px;padding:5px;max-height: min(380px,60vh);scrollbar-width:thin;font:13px Flags,var(--ui-font)}
+ .picker option{border-radius:8px;min-height:35px;padding:5px 12px;display:flex;align-items:center;gap:10px}
+ .picker option:checked,.picker option:hover{background:var(--soft,#fff1e8);color:var(--accent,#d44c00)}
+ .picker option::checkmark{order:1;margin-left:auto}
+}
+.picker i{position:absolute;left:12px;color:#657186;pointer-events:none}
 .picker i:last-child{right:10px;left:auto;width:14px;transform:rotate(90deg)}
 .filters{margin:23px 0 14px;gap:8px}
 .tabs{display:flex;gap:5px}.tabs button{padding:8px 13px;font-size:13px;border-radius:8px;color:#5e687a;font-weight:550}
@@ -175,10 +187,10 @@ pre{font-family:var(--ui-font);max-height:240px;overflow:auto;white-space:pre-wr
 #cartBar{padding:10px 14px;margin-top:12px;background:white;border:1px solid #f2ded1;border-radius:13px;color:var(--gray);font-size:13px}
 #cartView{color:var(--ink)}#cartView i:first-child{color:var(--accent);width:20px;height:20px}#cartView i:last-child{width:14px}
 #clearCart{padding:0 8px;color:#596475}
-#cartDialog,#confirmClear,#confirmStop{background:white;color:var(--ink);border:0;border-radius:18px;box-shadow:0 15px 60px #181f322e;padding:24px}
-#cartDialog::backdrop,#confirmClear::backdrop,#confirmStop::backdrop{background:#11182766;backdrop-filter:blur(3px)}
+#cartDialog,#confirmArchive,#confirmClear,#confirmStop{background:white;color:var(--ink);border:0;border-radius:18px;box-shadow:0 15px 60px #181f322e;padding:24px}
+#confirmArchive::backdrop,#cartDialog::backdrop,#confirmClear::backdrop,#confirmStop::backdrop{background:#11182766;backdrop-filter:blur(3px)}
 #cartDialog{width:min(560px,86vw)}
-#confirmClear p,#confirmStop p{margin:16px 0 24px}
+#confirmArchive{width:440px}#confirmArchive p{margin:14px 0 20px;overflow-wrap:anywhere}#confirmClear p,#confirmStop p{margin:16px 0 24px}
 #pickedRows{max-height:49vh;margin:16px 0}
 #pickedRows .row{padding:15px 8px 15px 0;border-top:1px solid var(--line)}
 #pickedRows small,.qItem small{display:block;color:#647184;font-size:12px;margin-top:3px}

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-把 mirom 项目发布到 GitHub。
+把白熊下载器项目发布到 GitHub。
 
 为什么用 REST API 而不是 git 命令:
   这台机器上没装 git (winget 可用, 但为了发一次仓库去装一套工具没必要)。
@@ -43,10 +43,14 @@ FILES = [
     "LICENSE",
     "README.md",
     "CHANGELOG.md",
+    "docs/brands.png", "docs/cart.png", "docs/regions.png", "docs/honor.png",
     "requirements.txt",
     "mirom.py",
     "mirom_gui.py",
     "desktop.py",
+    "vendors.py","feeds.py","tests/test_vendors.py","tests/test_feeds.py",
+    "web/brands.js","web/brands.css","web/vendors.json",
+    "assets/whitebear.svg","assets/xiaomi.png",
     "launcher.py",
     "catalog.py",
     "adaptive.py",
@@ -59,6 +63,7 @@ FILES = [
     "web/fonts/inter-frozen-medium.otf",
     "web/fonts/source-han-sans-cn-medium.otf",
     "web/fonts/license.txt",
+    "web/fonts/flags.woff2", "web/fonts/flags-LICENSE.md",
     "assets/logo_bear.png",
     "web/app.css",
     "web/app.js", "web/queue.js",
@@ -146,7 +151,7 @@ def main():
         dry = True
 
     print("=" * 62)
-    print("发布 mirom 到 GitHub")
+    print("发布白熊下载器到 GitHub")
     print("=" * 62)
 
     # 1) 确认身份
@@ -211,7 +216,7 @@ def main():
     # 5) 逐个上传 blob
     print("\n  上传文件...")
     tree = []
-    for rel, p, sz in entries:
+    for rel, p, _size in entries:
         with open(p, "rb") as f:
             raw = f.read()
         # 文本用 utf-8 直接传, 二进制走 base64 —— GitHub 两种都收

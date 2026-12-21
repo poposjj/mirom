@@ -16,18 +16,25 @@ function sizeEstimate(text){
  return match?Math.round(Number(match[1])*1024**(' KMG'.indexOf(match[2].toUpperCase()))):0
 }
 function selectRow(row,checked){
- if(inProgress(row.file))return
- if(checked)cart.set(row.file,{page,row,title:current.name+' · '+current.regions.find(r=>r.page===page).name})
+ if(inProgress(row.file)||isExternal(row))return
+ if(!checked&&vendorWait.has(row.file)){vendorWait.delete(row.file);drainChecks()}
+ if(checked&&plusFamily()&&!routes.get(row.file)?.routes?.length){
+  checkVendor(row,'select');return
+ }
+ if(checked)cart.set(row.file,{page,row,title:current.name+' · '+(row.region||current.regions.find(r=>r.page===page).name)})
  else cart.delete(row.file)
 }
 function reflectCart(){
- const available=visibleRows().filter(r=>!inProgress(r.file))
- const count=available.filter(r=>cart.has(r.file)).length
+ const available=visibleRows().filter(r=>!inProgress(r.file)&&!isExternal(r))
+ const count=available.filter(r=>cart.has(r.file)||vendorWait.has(r.file)).length
  $('pickAll').checked=count>0&&count===available.length
  $('pickAll').indeterminate=count>0&&count<available.length
  $('pickAll').disabled=!available.length
- $('cartBar').hidden=!cart.size
- $('picked').textContent='已选 '+cart.size+' 个'
+ const pending=[...vendorWait.values()].filter(v=>v.act==='select').length
+ $('cartBar').hidden=!cart.size&&!pending
+ $('cartView').disabled=!cart.size
+ $('batch').disabled=$('cartStart').disabled=!!pending||!cart.size
+ $('picked').textContent='已选 '+cart.size+' 个'+(pending?' · 核对 '+pending+' 个':'')
  const entries=[...cart.values()]
  const sizes=entries.map(v=>sizeEstimate(v.row.size))
  const total=sizes.every(Boolean)?'约 '+bytes(sizes.reduce((a,b)=>a+b,0)):''
@@ -42,7 +49,7 @@ function reflectCart(){
 function submitCart(){
  if(!cart.size)return
  $('cartDialog').close()
- send('batch',{items:[...cart.values()].map(v=>({page:v.page,file:v.row.file}))})
+ submitFiles([...cart.values()],true)
 }
 function remember(info,archived=false){
  const j={...info,points:[],events:[],logs:[],speed:[],winner:info.result?.selected||'',paused:false,
@@ -276,7 +283,8 @@ function transferEvent(e){
 }
 function bindQueue(){
  $('pickAll').onchange=()=>{
-   for(const row of visibleRows())selectRow(row,$('pickAll').checked)
+   const checked=$('pickAll').checked
+   for(const row of visibleRows())selectRow(row,checked)
    renderVersions()
  }
  $('cartView').onclick=()=>{$('cartDialog').showModal();reflectCart()}
@@ -285,7 +293,7 @@ function bindQueue(){
    const remove=e.target.closest('[data-remove]')
    if(remove){cart.delete(remove.dataset.remove);renderVersions()}
  }
- $('clearCart').onclick=()=>{cart.clear();renderVersions()}
+ $('clearCart').onclick=()=>{cart.clear();for(const [k,x] of vendorWait)if(x.act==='select')vendorWait.delete(k);drainChecks();renderVersions()}
  $('batch').onclick=$('cartStart').onclick=submitCart
  $('jobList').onclick=e=>{
    const list=groups.get(e.target.closest('[data-group]')?.dataset.group)

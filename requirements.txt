@@ -1,8 +1,9 @@
-# 3.0 桌面界面及目录解析
+# 4.0 桌面界面及目录解析
 PySide6>=6.6
 beautifulsoup4>=4.12
+truststore>=0.10,<1; sys_platform=="win32"
 
-# 旧版界面及其回归测试（不打入 3.0 的 EXE）
+# 旧版界面及其回归测试（不打入 4.0 的 EXE）
 PySide6-Fluent-Widgets>=1.7
 pyqtgraph>=0.13
 numpy>=1.24

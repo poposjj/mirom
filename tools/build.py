@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-一键打包 MiRom.exe。
+一键打包 白熊下载器.exe。
 
 ★ 为什么单独抽成脚本, 而不是把命令写在 .bat 里:
   本地双击打包 和 GitHub Actions 自动打包 用的是【同一套参数】。
@@ -61,14 +61,14 @@ def run(cmd, **kw):
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="打包 mirom")
+    parser = argparse.ArgumentParser(description="打包白熊下载器")
     parser.add_argument("--zip", action="store_true", help="打包后压缩目录")
     parser.add_argument("--skip-logo", action="store_true", help="复用现有图标")
     args = parser.parse_args()
     t0 = time.time()
 
     print("=" * 62)
-    print("  打包 MiRom.exe  v%s  by poposjj" % VERSION)
+    print("  打包 白熊下载器.exe  v%s  by poposjj" % VERSION)
     print("=" * 62)
 
     # 1) 图标
@@ -91,7 +91,7 @@ def main():
     # 3) PyInstaller
     print("\n[3/4] PyInstaller 打包中 (约 1-3 分钟)...")
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-           "--onedir", "--windowed", "--name", "MiRom",
+           "--onedir", "--windowed", "--name", "白熊下载器",
            "--icon", os.path.join("assets", "logo.ico"),
            "--version-file", os.path.join("tools", "version_info.txt"),
            "--add-data", "assets;assets",
@@ -106,7 +106,7 @@ def main():
 
     # 4) 随包文件 + 验收
     print("\n[4/4] 收尾...")
-    dist = os.path.join(ROOT, "dist", "MiRom")
+    dist = os.path.join(ROOT, "dist", "白熊下载器")
     doc = os.path.join(ROOT, "docs", "使用说明.txt")
     if os.path.exists(doc):
         shutil.copy2(doc, os.path.join(dist, "使用说明.txt"))
@@ -117,9 +117,9 @@ def main():
         print("  LICENSE.txt   OK")
 
     # 自检: 少一层校验的话, 界面会静默退化成"没有图标", 极难发现
-    exe = os.path.join(dist, "MiRom.exe")
+    exe = os.path.join(dist, "白熊下载器.exe")
     if not os.path.exists(exe):
-        raise SystemExit("没有生成 MiRom.exe")
+        raise SystemExit("没有生成 白熊下载器.exe")
     icon_ok = any(os.path.exists(os.path.join(dist, sub, "assets", "logo.ico"))
                   for sub in ("", "_internal"))
     if not icon_ok:
@@ -161,18 +161,18 @@ def main():
 
     # 5) 可选 zip
     if args.zip:
-        z = os.path.join(ROOT, "dist", "mirom-%s-win64.zip" % VERSION)
+        z = os.path.join(ROOT, "dist", "白熊下载器-%s-win64.zip" % VERSION)
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             for dp, _d, fs in os.walk(dist):
                 for f in fs:
                     fp = os.path.join(dp, f)
-                    zf.write(fp, os.path.join("MiRom", os.path.relpath(fp, dist)))
+                    zf.write(fp, os.path.join("白熊下载器", os.path.relpath(fp, dist)))
         print("  zip          %s (%.1f MB)" % (z, os.path.getsize(z) / 1048576.0))
 
     print("\n" + "=" * 62)
     print("  打包完成!   %.0fs" % (time.time() - t0))
     print("  产物: %s" % exe)
-    print("  分发时请打包整个 dist\\mirom 文件夹 (不能只发 exe)")
+    print("  分发时请打包整个 dist\\白熊下载器 文件夹 (不能只发 exe)")
     print("=" * 62)
     return 0
 

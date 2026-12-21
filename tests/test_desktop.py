@@ -125,15 +125,15 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         with patch.object(M, "http_connect", connection), patch.object(M, "detect_disk",
                                                                        return_value=("ssd", "SSD")):
             wait("document.body.dataset.ready==='yes'")
-            assert w.windowTitle() == f"MiRom  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)"
+            assert w.windowTitle() == f"白熊下载器  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)"
             assert w.windowHandle().title() == w.windowTitle()
             print("PASS 桌面窗口标题包含版本号、作者 QQ 和周末上线时间")
-            wait("document.fonts.size===2 && Array.from(document.fonts).every(f=>f.status==='loaded')")
-            assert js("document.querySelector('.brand b').textContent==='MiRom' && "
+            wait("document.fonts.size===3 && Array.from(document.fonts).every(f=>f.status==='loaded')")
+            assert js("document.querySelector('.brand b').textContent==='小米' && !document.querySelector('[src=\"/logo.png\"]') && "
                       "document.querySelector('.brand img').naturalWidth===128")
             assert js("getComputedStyle(document.querySelector('.get')).fontFamily.includes('Inter Frozen Medium')")
             assert js("getComputedStyle(document.querySelector('.model')).fontFamily.includes('Source Han Sans CN Medium')")
-            print("PASS 两套内置字体均加载，机型、下载按钮字体与 MiRom 导航图标有效")
+            print("PASS 两套正文字体和国旗字体均加载，机型、下载按钮字体与小米导航图标有效")
             assert js("location.hostname") == "127.0.0.1"
             assert js("performance.getEntriesByType('resource').every(x=>x.name.startsWith(location.origin+'/'))")
             assert js("document.querySelectorAll('.route').length") == 3

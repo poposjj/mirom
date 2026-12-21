@@ -1,34 +1,56 @@
 <div align="center">
 
-<img src="assets/logo_256.png" width="128" alt="MiRom">
+<img src="assets/logo_256.png" width="132" height="132" alt="白熊扒着十个品牌组成的方形图标">
 
-# MiRom
+# 白熊下载器
 
-**小米 ROM 下载加速器**
+**4.0.0 Beta 1 · Windows 64 位**
 
-**by poposjj** · 作者QQ:2170209550(周六、日上线)
+在一个窗口里查找手机固件，比较下载线路，批量下载不同品牌的系统包。
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)]()
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
+[获取 Beta 版](https://github.com/poposjj/mirom/releases/tag/v4.0.0-beta.1)　·　[使用说明](docs/使用说明.txt)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
 
 </div>
 
----
+![小米固件库，按机型、地区和版本查找系统包](assets/screenshot.png)
 
-## MiRom 3.0.0
+## 开始使用
 
-[已发布版本](https://github.com/poposjj/mirom/releases) · [更新日志](CHANGELOG.md) · [Windows 使用说明](docs/使用说明.txt)
+1. 下载发布页里的 `WhiteBear-Downloader-4.0.0-beta.1-win64.zip`，完整解压后双击 `白熊下载器.exe`。请保留同目录的 `_internal` 文件夹。
+2. 启动时默认打开小米。点左上角的图标或品牌名切换品牌，按 `Ctrl+K` 搜索机型或代号。右上角可以切换国家或地区。
+3. 核对硬件型号、地区、版本和包类型。点击版本展开文件名和可用线路。单击「下载」立即开始，也可跨品牌勾选多个文件，再点「一键下载」。
+4. 进入「下载」查看分组、速度曲线和任务记录。文件默认保存到系统下载文件夹。代理跟随系统，设置里可以更改保存位置和总限速。
 
-搜索机型或代号，选择地区和版本，展开查看线路，点击下载。程序将不同的未完成分片交给可用线路，边下载边测速。默认保存到系统下载文件夹。设置只保留保存位置和限速。
+这是原 MiRom 项目的测试版。程序内版本号为 4.0.0，保留原来的设置、收藏和下载记录。建议解压到新目录，避免与旧版的运行文件混用。需要稳定版可访问[正式发布页](https://github.com/poposjj/mirom/releases/latest)。
 
-![固件库](assets/screenshot.png)
+| 切换品牌 | 选择国家或地区 |
+| --- | --- |
+| ![十个品牌的图标和名称](docs/brands.png) | ![国旗与中文地区名](docs/regions.png) |
 
-界面默认使用 ModernUI 中的 Inter Frozen Medium 和思源黑体 CN Medium。字库原样随程序提供，详见[字体许可](web/fonts/license.txt)。
+## 各品牌可以下载什么
 
-## 使用
+| 左上角按钮 | 数据从哪里来 | 可用操作 |
+| --- | --- | --- |
+| 小米、REDMI、POCO | [XiaomiROM](https://xiaomirom.com/series/) | 按品牌过滤目录，共用机型可出现在多个品牌下 |
+| 一加、OPPO、realme | [欧加真 ROM](https://yun.daxiaamu.com/OnePlus_Roms/)、[oplusrom](https://github.com/chlink2025/oplusrom)、[Realme Firmware](https://realmefirmware.com/realme-firmware-update/) | 解析目录、版本文本和历史型号表，按地区或已知直链筛选。部分版本提供夸克备用入口 |
+| vivo、iQOO | [vivo 官网](https://www.vivo.com/in/support/system-update)、[iQOO 官网](https://www.iqoo.com/in/support/system-update)、[vivo OTA](https://vivoota.vercel.app/) 和 [Vivo Firmware](https://vivofirmware.com/) | 按官网地区表发现机型，合并同地区的版本。增量包显示起始版本，请核对设备代号 |
+| HUAWEI | [公开的鸿蒙组件清单](https://gist.github.com/comicchang/079251aa0b0724d8f9da74fc66a01acf) 和 [Huawei Stock ROM](https://huaweistockrom.com/) | 华为 CDN 的系统、地区、预装组件以及第三方存档 |
+| HONOR | [荣耀 CDN 清单示例](https://update.hihonorcdn.com/TDS/data/bl/files/v857238/f1/full/filelist.xml) 和 [Huawei Stock ROM](https://huaweistockrom.com/) | 按已知版本目录读取厂商 XML，核对文件名、大小和 SHA-256。第三方目录单独更新 |
 
-在 [GitHub Releases](https://github.com/poposjj/mirom/releases/latest) 下载 Windows 64 位压缩包，完整解压到新目录，保留 `_internal` 文件夹，双击 `MiRom.exe`。按 Ctrl+K 搜索机型或代号。选中机型后核对地区，按需筛选卡刷包、线刷包或增量包。点击版本号展开所有支持的下载线路，点下载即可启动测速。
+右上角显示国旗和中文地区名。国际版、多地区或只有地区代码时保留相应文字。增量包需要匹配起始版本。单个系统组件通常还需要配套文件，请核对设备与地区。
+
+公开网盘按文件单独判断。匿名请求直接返回可分段 ZIP 时进入下载队列。遇到 Google 云端硬盘的大文件扫描提示时需确认，配额用尽、需登录或授权时停止。夸克分享页只作为备用入口。标有“来源页”的条目需要在浏览器中进一步核对，不能加入清单。第三方存档请核对来源。文件校验仅用于比对下载内容。
+
+华为、荣耀官方直连覆盖有限。当前华为目录包括 Pura 70 Pro 和 Mate 80，荣耀包括 100 Pro、90 GT、X50、400 的部分组件。荣耀直链通过内置版本目录重新读取文件清单，新版本目录需要另行补充。所有来源均受公开收录范围、访问限制与文件有效期影响。
+
+界面默认使用 ModernUI 中的 Inter Frozen Medium 和思源黑体 CN Medium。字库原样随程序提供，详见[字体许可](web/fonts/license.txt)。国旗采用 [Twemoji Country Flags](https://www.npmjs.com/package/country-flag-emoji-polyfill)，图形遵循 [CC BY 4.0](web/fonts/flags-LICENSE.md)。
+
+<details>
+<summary>查看荣耀系统基础组件和地区组件的区别</summary>
+
+![荣耀机型的两个独立组件和校验提示](docs/honor.png)
+
+</details>
 
 ## 常见问题
 
@@ -40,7 +62,9 @@
 
 ## 下载清单与任务
 
-点某行的“下载”可立即下载一个包。也可以勾选版本，切换机型或地区继续添加。在“已选”中核对和移除文件，点“一键下载”提交。表头复选框只影响当前筛选结果。重复提交正在处理的文件会被跳过。
+![跨品牌勾选后可在清单里核对或移除文件](docs/cart.png)
+
+点某行的“下载”可立即下载一个包。也可以勾选版本，切换品牌、机型或地区继续添加。在“已选”中核对和移除文件，点“一键下载”提交。表头复选框只影响当前筛选结果。重复提交正在处理的文件会被跳过。
 
 | 操作 | 下载列表 | 常规大包初始安排（所有文件均可用） |
 | --- | --- | --- |
@@ -52,22 +76,21 @@
 
 下载记录按提交分组，保存在本机 downloads.json。重启后保留最近 100 个任务的摘要，包含文件名、目录、结束时间、进度和校验结果。曲线和详细日志只在本次运行中保留，清空记录会保留文件和断点。
 
-## 内部实现
-
-### 数据与更新
+## 目录更新与下载策略
 
 - 窗口使用 Qt WebEngine，页面资源由本机 127.0.0.1 随机端口提供，桌面操作通过 Qt WebChannel 传递。外站的脚本和页面不会在窗口里执行。
-- Python 后台在启动时和运行期间每 30 分钟读取 [XiaomiROM 机型目录](https://xiaomirom.com/series/)，同步当前地区，其他地区和包详情按需读取。可点击右下角刷新按钮。机型、地区、刷机包和线路由返回的数据生成，运行中新增的条目会显示标记。
-- 使用 ETag 或 Last-Modified 复核缓存。网络故障或目录异常缩小时保留上次可用记录。随程序附有机型快照和一个示例机型的初始版本列表。上游未收录的资源无法显示。页面结构或文件命名发生重大变化时需要适配。
-- 下载前再次读取相应详情，只接受匹配文件名、支持的 HTTPS 下载域名和直链格式。每条线路先请求 2 字节核对分段响应和文件大小。只在路径、文件大小、起始字节匹配并有校验依据时跨线路取分片。无校验值且缺少相同强 ETag 时使用单条线路。
-- 每条可用线路最多分配两个 1 MiB 的不同区间。优先读取未完成内容，成功的测速分片直接写入文件。极小文件和续传尾段按剩余区间分配。请求头、连接、失败响应、重试以及中途取消未完成的单元仍可能消耗额外流量。
+- Python 后台在启动、切换品牌和运行期间每 30 分钟检查当前品牌目录，同步当前地区，其他地区和包详情按需读取。可点击右下角刷新按钮。机型、地区、刷机包和线路由返回的数据生成，运行中新增的条目会显示标记。
+- 小米系列目录使用 ETag 或 Last-Modified 复核缓存。网络故障或目录异常缩小时保留上次可用记录。随程序附有机型快照和部分机型的初始版本列表。上游未收录的资源无法显示。页面结构或文件命名发生重大变化时需要适配。
+- 下载前再次读取相应详情，只接受匹配文件名、支持的 HTTPS 下载域名和直链格式。每条线路先请求 2 字节核对分段响应和文件大小。公开网盘额外检查尾部 2 字节，真我旧存档额外检查中段和尾部各 2 字节。只在路径、文件大小、起始字节匹配并有校验依据时跨线路取分片。无校验值且缺少相同强 ETag 时使用单条线路。
+- 新增厂商按每个固件的实际响应分配连接。单源以 2 个连接起步，最多 8 个。兼容的多线路以 4 个起步，最多 16 个。每源最多分配一个测速分片。公开网盘同时下载一个文件，最多 2 个连接。其他文件可以使用剩余空位。
+- 小米系列每条可用线路最多分配两个 1 MiB 的不同区间。优先读取未完成内容，成功的测速分片直接写入文件。极小文件和续传尾段按剩余区间分配。请求头、连接、失败响应、重试以及中途取消未完成的单元仍可能消耗额外流量。
 - 桌面版最多从 8 个连接起步，上限 32 个。磁盘、剩余数据和总限速都可能降低上限。每秒左右评估一次吞吐。试升后提速不足 8% 就回退，多次无收益会延长再次尝试该档位的间隔。
 - 正常传输中持续两次低于近期稳定速度约 45% 时，尝试还没用过的匹配线路。最后一批分片已全部在途，或剩余量降到 32 MiB 与每个目标连接 2 MiB 中较大者时，不再按总速度的下降换线。
 - 在有可用匹配线路时，连续 3 秒无新增写入会触发切换检查。新线路无响应时优先回到此前能传输的线路。暂停期间不计时，调整连接预算不会推迟检查。换线时重新评估并发，从已写入区间的末尾继续。切换前已在途的数据仍可能消耗流量。
 - 曲线标出换线和目标连接数的变化，鼠标指向标记可查看原因。活跃数统计正在请求数据的连接。减少目标时，正在传输的分片可以先完成，因此两项数值可能暂时不同。
 - 当前速度、折线图、预计剩余时间使用最近 3 秒已写入数据的滚动速度，启动时按实际时长统计。峰值取完整的 3 秒窗口最高值，短于 3 秒的任务取完成时均速。新任务的详情和历史共用这项统计。调度仍按原始字节变化判断。界面展示的是应用层写入速度。
 - 在下载详情中查看均速、峰值、用时、各线路结果和任务日志。返回任务列表或固件库后，下载会在后台继续。
-- 默认使用系统可读取的 HTTP 代理和代理例外规则。对有完整 MD5 的包进行完整比对，否则使用文件名内可识别的 MD5 前缀，缺失时标明未校验。已有同名文件且无断点时只校验。
+- 默认使用系统可读取的 HTTP 代理和代理例外规则。优先核对完整 SHA-256 或 MD5。小米系列还可核对文件名中的 MD5 前缀。缺少依据时标明未校验。已有同名文件且无断点时只校验。
 
 桌面版允许最多 5 个文件同时工作，同一批次通常最多 3 个。未限速且固态盘上同批正在处理的文件均不超过 24 MiB 时，可以利用剩余空位，最多同时处理 5 个。空位优先交给正在工作文件较少的任务，再按提交顺序处理。多任务共用最多 32 个目标连接，先按任务分配，再在任务内按文件分配。小文件、暂停和已结束的文件让出空闲份额。已发出的请求可在分片结束时退出，目标连接数调整有短暂过渡期。文件预分配按顺序检查剩余空间，网络传输可并行。
 
@@ -78,6 +101,8 @@
 在左侧选择“捐赠”即可查看支付宝与微信，两张原图均随应用离线提供。捐赠完全自愿，所有功能均可免费使用。
 
 ## 命令行
+
+以下命令面向源码用户。多品牌检索、清单和网盘确认在桌面版中使用。
 
 ```bash
 python mirom.py "文件直链" --probe
@@ -99,27 +124,29 @@ python mirom.py --help
 | `--force` | 忽略断点，从头下载，可能覆盖已有文件 |
 | `--no-verify` | 跳过自动前缀校验。显式提供的完整 MD5 仍会核对 |
 
-Windows 图形程序可执行 `MiRom.exe --selftest` 和 `MiRom.exe --diag 报告.txt`。无控制台时自检日志写入临时目录的 `mirom_selftest.txt`。
+Windows 图形程序可执行 `白熊下载器.exe --selftest` 和 `白熊下载器.exe --diag 报告.txt`。无控制台时自检日志写入临时目录的 `mirom_selftest.txt`。
 
-## 这些结论是怎么来的
+## 如何验证
 
 离屏桌面测试先用模拟目录验证一个新增机型，再动态增加一个地区、一个固件包和一条线路，检查真实控件与下载结果。回环 HTTP 测试用不同响应速度和不支持分段的服务器检查选线、暂停、续传和文件校验。公开站点实测只代表当时的网络环境。
 
 ## 项目结构
 
-- catalog.py 处理目录、地区版本、下载详情和缓存。
+- catalog.py 管理目录和缓存，vendors.py 和 feeds.py 按来源解析并合并版本、地区与文件。
 - launcher.py 检查打包资源，desktop.py 提供窗口和本地服务，web 目录包含页面与字体。
 - mirom.py 实现命令行和传输引擎。adaptive.py 处理桌面版分片测速、动态并发和线路选择。transfers.py 分配多任务连接与带宽。mirom_gui.py 保留旧版界面供源码回归。
 - tests 目录放置离线测试，tools 目录包含图标生成、构建和发布脚本。
 
 ## 打包
 
-建议在 Windows 64 位的 Python 3.12 虚拟环境运行。3.0 桌面版只需要 PySide6 和 beautifulsoup4。完整依赖还包含旧版界面测试所需的包。
+建议在 Windows 64 位的 Python 3.12 虚拟环境运行。4.0 桌面版使用 PySide6、beautifulsoup4，Windows 版还使用 truststore 读取系统证书。完整依赖还包含旧版界面测试所需的包。
 
 ~~~powershell
 python -m pip install -r requirements.txt pyinstaller
 python launcher.py
 python tests/test_catalog.py
+python tests/test_vendors.py
+python tests/test_feeds.py
 python tests/test_adaptive.py
 python tests/test_desktop.py
 python tests/test_transfers.py
@@ -135,10 +162,10 @@ python tools/build.py --skip-logo --zip
 
 ## 免责声明
 
-- 本工具仅用于加速下载小米官方服务器上的公开文件，不修改、不重新打包、不绕过授权。
-- 内置节点使用小米下载域名和对象存储。添加自定义镜像前请核实其可信度。
+- 应用内下载使用支持的公开固件直链，保持文件内容原样。仅供检索和下载，未集成刷机功能。
+- 品牌名称和标志用于识别对应设备。白熊下载器 为独立项目。第三方资料请自行核实。
 - 刷机存在风险，请自行确认机型与固件匹配。本工具不对刷机后果负责。
-- 请遵守小米的服务条款与当地法律法规。
+- 请遵守各来源的服务条款与当地法律法规。
 
 ## License
 
@@ -148,6 +175,6 @@ MIT © 2026 poposjj
 
 <div align="center">
 
-**MiRom** · by **poposjj** · MIT License
+**白熊下载器** · by **poposjj** · 作者 QQ 2170209550（周六、日上线） · [MIT License](LICENSE)
 
 </div>

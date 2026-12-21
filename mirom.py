@@ -31,7 +31,7 @@ UNIT = 1 * MB          # 最小调度单元 / 断点续传粒度
 SEED = 16 * MB         # 初始分片大小
 READ = 512 * 1024      # socket 单次读取
 TUNE_CACHE = os.path.join(os.path.expanduser("~"), ".mirom_tune.json")
-VERSION = "3.0.0"
+VERSION = "4.0.0"
 AUTHOR = "poposjj"
 BYLINE = "by %s" % AUTHOR
 
@@ -801,8 +801,11 @@ def allowed_route(url, filename):
         return False
 
 
-def listed_mirrors(urls, filename):
+def listed_mirrors(urls, filename, brand="xiaomi"):
     """保留站点逐条提供的 URL 和查询参数，禁止跨主机拼接参数。"""
+    if brand != "xiaomi":
+        from vendors import mirrors
+        return mirrors(urls, filename, brand)
     rows = []
     for i, url in enumerate(dict.fromkeys(urls)):
         if not allowed_route(url, filename):
@@ -837,7 +840,8 @@ def expand_mirrors(info, extra_hosts=(), include_dead=False):
 
 # ─────────────────────────── HTTP 层 ───────────────────────────
 def _headers(mirror, rng=None):
-    h = {"User-Agent": UA, "Accept-Encoding": "identity", "Connection": "keep-alive"}
+    agent = f"MiRom/{VERSION} (+https://github.com/poposjj/mirom)" if mirror.get("brand") else UA
+    h = {"User-Agent": agent, "Accept-Encoding": "identity", "Connection": "keep-alive"}
     if mirror.get("referer"):
         h["Referer"] = mirror["referer"]
     if rng:
@@ -849,6 +853,9 @@ def http_connect(mirror, timeout=25, rcvbuf=2 * MB):
     task = getattr(_local, "task", None)
     proxy, ctx = (task.proxy, task.context) if task else (PROXY, CTX)
     proxy = mirror.get("proxy", proxy)
+    if mirror["host"] == "update.hihonorcdn.com":
+        from feeds import honor_context
+        ctx = honor_context()
     if proxy:
         conn = http.client.HTTPSConnection(*proxy, timeout=timeout, context=ctx)
         conn.set_tunnel(mirror["host"], 443)
@@ -872,10 +879,12 @@ def _strong_etag(resp):
     return value if value.startswith('"') and value.endswith('"') else None
 
 
-def _validate_range(resp, start, end, expected_size=None, validator=None):
+def _validate_range(resp, start, end, expected_size=None, validator=None, *, brand=None):
     if validator and _strong_etag(resp) not in (None, validator):
         raise RangeError("相同线路返回的文件标识已改变")
     if resp.status != 206:
+        if brand in ("huawei","honor","vivo","iqoo") and resp.status==200 and "text/html" in (resp.getheader("Content-Type") or ""):
+            raise RangeError("来源返回网页，可能已超出下载配额或需确认，请稍后重试")
         raise RangeError("HTTP %d，未收到请求的分段数据" % resp.status)
     match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", (resp.getheader("Content-Range") or "").strip(), re.I)
     if not match:
@@ -887,7 +896,12 @@ def _validate_range(resp, start, end, expected_size=None, validator=None):
     length = resp.getheader("Content-Length")
     if length is not None and (not length.isdigit() or int(length) != end - start + 1):
         raise RangeError("Content-Length 与分片大小不符")
-    if (resp.getheader("Content-Encoding") or "identity").lower() != "identity":
+    encoding = (resp.getheader("Content-Encoding") or "identity").strip().lower()
+    # 欧加真 CDN 的部分原始 ZIP 响应误标 UTF-8，仍需完整的二进制分段元数据。
+    vendor_zip = (brand in ("oneplus", "oppo", "realme") and encoding == "utf-8"
+                  and length is not None and (resp.getheader("Content-Type") or "").lower() == "application/zip"
+                  and (resp.getheader("Content-Transfer-Encoding") or "").lower() == "binary")
+    if encoding != "identity" and not vendor_zip:
         raise RangeError("响应使用了不支持的内容编码")
     return total
 
@@ -900,7 +914,7 @@ def stall_check(mirror, want=MB, deadline=5.0):
     try:
         conn.request("GET", mirror["path"], headers=_headers(mirror, (0, want - 1)))
         resp = conn.getresponse()
-        _validate_range(resp, 0, want - 1, mirror.get("size"))
+        _validate_range(resp, 0, want - 1, mirror.get("size"), brand=mirror.get("brand"))
         while got < want and not cancelled():
             left = deadline - (time.monotonic() - start)
             if left <= 0:
@@ -920,6 +934,33 @@ def stall_check(mirror, want=MB, deadline=5.0):
     return got, got == 0, elapsed
 
 
+def _check_archive_ranges(mirror, size, validator):
+    """有些旧存档仅能读取文件开头。在分配磁盘前再查两个字节。"""
+    if size < 8:
+        return
+    if mirror["host"]=="rms01.realme.net":
+        offsets = (("尾部",size-2),("中段",size//2))
+    elif mirror["tag"]=="archive":
+        offsets = (("尾部",size-2),)
+    else:
+        return
+    for part,offset in offsets:
+        if cancelled():
+            return
+        try:
+            conn = http_connect(mirror,timeout=7)
+            try:
+                conn.request("GET",mirror["path"],headers=_headers(mirror,(offset,offset+1)))
+                resp = conn.getresponse()
+                _validate_range(resp,offset,offset+1,size,validator,brand=mirror.get("brand"))
+                if len(resp.read(2))!=2:
+                    raise RangeError("分段内容不完整")
+            finally:
+                conn.close()
+        except (OSError,ValueError,http.client.HTTPException) as exc:
+            raise RangeError(f"存档{part}不可读，请稍后重试或更换来源（{exc}）") from exc
+
+
 def probe(mirror, metadata_only=False):
     r = {"tag": mirror["tag"], "host": mirror["host"], "ok": False}
     try:
@@ -934,8 +975,10 @@ def probe(mirror, metadata_only=False):
             r["ttfb_ms"] = round((time.monotonic() - t0) * 1000)
             r["status"] = resp.status
             r["server"] = resp.getheader("Server") or ""
-            r["size"] = _validate_range(resp, 0, 1)
+            r["size"] = _validate_range(resp, 0, 1, brand=mirror.get("brand"))
             prefix = resp.read(2)
+            if mirror.get("brand") and prefix != b"PK":
+                raise RangeError("未收到 ZIP 固件内容")
             if metadata_only:
                 r.update(prefix=prefix, validator=_strong_etag(resp))
             if len(prefix) != 2:
@@ -943,6 +986,8 @@ def probe(mirror, metadata_only=False):
             r["range"] = True
         finally:
             conn.close()
+        if metadata_only:
+            _check_archive_ranges(mirror,r["size"],r.get("validator"))
         mirror["size"] = r["size"]
         if metadata_only:
             r["ok"] = True
@@ -1467,7 +1512,7 @@ class Downloader:
                         if self.adaptive and m is not self.adaptive.primary:
                             raise InterruptedError("当前线路已更换")
                         r = conn.getresponse()
-                        _validate_range(r, pos, e, self.size, m.get("validator"))
+                        _validate_range(r, pos, e, self.size, m.get("validator"), brand=m.get("brand"))
                         while pos <= e and not self.stop.is_set():
                             # ── 暂停检查 ──
                             #   放在读取循环最内层, 暂停延迟 ≈ 一次 512KB 读 (<1ms)。
@@ -2022,9 +2067,14 @@ def embedded_hash(filename):
 
 
 def verify_md5(path, expect_prefix):
+    return verify_digest(path, expect_prefix)
+
+
+def verify_digest(path, expect_prefix):
     if not expect_prefix:
         return None, None
-    h = hashlib.md5()
+    use_sha = len(expect_prefix)==64
+    h = hashlib.sha256() if use_sha else hashlib.md5()
     total = os.path.getsize(path)
     done = 0
     step = 0
@@ -2043,7 +2093,7 @@ def verify_md5(path, expect_prefix):
     sys.stdout.write("\r" + " " * 30 + "\r") if _stdout_ok() else None
     dig = h.hexdigest()
     ok = dig[:len(expect_prefix)].lower() == expect_prefix.lower()
-    log("  MD5    : %s   (预期值: %s)  耗时 %.0fs" % (dig, expect_prefix, time.time() - t0))
+    log("  %s    : %s   (预期值: %s)  耗时 %.0fs" % ("SHA-256" if use_sha else "MD5", dig, expect_prefix, time.time() - t0))
     log("  校验   : %s" % (c("✅ 与预期值一致", C_OK) if ok else c("❌ 不一致! 文件可能损坏", C_BAD)))
     return dig, ok
 
@@ -2451,7 +2501,7 @@ def build_parser():
     ap.add_argument("--selftest", action="store_true",
                     help="运行内置自检 (不联网, 检查解析/正则/磁盘探测等) 后退出")
     ap.add_argument("-V", "--version", action="version",
-                    version="mirom %s %s (Python %s, %s)"
+                    version="白熊下载器 %s %s (Python %s, %s)"
                             % (VERSION, BYLINE, sys.version.split()[0], sys.platform))
     return ap
 
@@ -2466,24 +2516,29 @@ def _remove_checkpoint(out):
 def _verify_existing(path, expected, result):
     result["verification"] = "unavailable"
     if not os.path.isfile(path) or not expected:
-        log(c("无法校验，文件不存在或文件名不含 MD5 前缀。原文件未改动。", C_WARN))
+        log(c("无法校验，文件不存在或缺少校验值。原文件未改动。", C_WARN))
         return 2
     stage("verify", "校验本地文件", 4)
-    _, good = verify_md5(path, expected)
+    _, good = verify_digest(path, expected)
     result["verification"] = "passed" if good else "failed"
     return 0 if good else 2
 
 
+def _expected_digest(a, info):
+    # 厂商的包名中也可能有十位时间戳或文件编号，不能当作小米的校验前缀。
+    return getattr(a,"catalog_sha256",None) or a.md5 or (embedded_hash(info["file"]) if getattr(a, "catalog_brand", "xiaomi") == "xiaomi" else None)
+
+
 def _prepare_output(a, task, info, out, size):
     """在预分配可能改变数据文件之前检查旧断点和可用空间。"""
-    expected = a.md5 or embedded_hash(info["file"])
+    expected = _expected_digest(a, info)
     same_size = os.path.isfile(out) and os.path.getsize(out) == size
     has_state = os.path.isfile(state_path(out))
     if a.force or not same_size:
         _remove_checkpoint(out)
     elif not has_state and expected and (a.md5 or not a.no_verify):
         log("已有同名文件，正在检查是否完整")
-        if verify_md5(out, expected)[1]:
+        if verify_digest(out, expected)[1]:
             task.result.update(mode="existing", verification="passed")
             return 0
         log(c("现有文件校验不符，将重新下载", C_WARN))
@@ -2597,12 +2652,18 @@ def _execute(a, task):
         else:
             log(c("⚠ 代理配置不支持，使用直连", C_WARN))
     try:
-        info = parse_url(a.url)
+        brand = getattr(a, "catalog_brand", "xiaomi")
+        if brand == "xiaomi":
+            info = parse_url(a.url)
+        else:
+            first = listed_mirrors(a.catalog_urls, a.catalog_file, brand)[0]
+            info = dict(file=a.catalog_file, version=a.catalog_version,
+                        host=first["host"], path=first["path"], source=first["tag"])
     except ValueError as exc:
         log(c("❌ %s" % exc, C_BAD))
         return 2
     catalog_urls = getattr(a, "catalog_urls", None)
-    mirrors = (listed_mirrors(catalog_urls, info["file"]) if catalog_urls is not None
+    mirrors = (listed_mirrors(catalog_urls, info["file"], brand) if catalog_urls is not None
                else expand_mirrors(info, a.add_host, a.include_dead))
     if getattr(a, "system_proxy", False):
         from urllib.request import getproxies, proxy_bypass
@@ -2613,7 +2674,7 @@ def _execute(a, task):
                           else None)
         task.proxy = next((m["proxy"] for m in mirrors if m["proxy"]), None)
     print()
-    log("小米 ROM 下载加速器  %s" % BYLINE)
+    log("白熊下载器 · %s  %s" % (brand, BYLINE))
     log("  版本目录 : %s" % info["version"])
     log("  文件名   : %s" % info["file"])
     log("  待测节点 : %d 个" % len(mirrors))
@@ -2621,13 +2682,14 @@ def _execute(a, task):
 
     alive = []
     out = os.path.join(a.outdir, info["file"])
-    task.result["full_md5"] = len(a.md5 or embedded_hash(info["file"]) or "") == 32
+    task.result["full_sha256"] = bool(getattr(a,"catalog_sha256",None))
+    task.result["full_md5"] = len(_expected_digest(a, info) or "") == 32
     if a.verify_only:
         if os.path.isfile(out):
             emit("meta", dict(filename=info["file"], out=out, size=os.path.getsize(out),
-                              version_dir=info["version"], md5_prefix=a.md5 or embedded_hash(info["file"])))
+                              version_dir=info["version"], md5_prefix=_expected_digest(a, info)))
         task.result.update(mode="verify_only", out=out)
-        return _verify_existing(out, a.md5 or embedded_hash(info["file"]), task.result)
+        return _verify_existing(out, _expected_digest(a, info), task.result)
     if not mirrors:
         log(c("❌ 带参数的链接只允许使用原下载节点，请检查直链域名", C_BAD))
         return 2
@@ -2656,7 +2718,7 @@ def _execute(a, task):
     if (not a.probe and getattr(a, "protect_existing", False) and os.path.exists(out)
             and not os.path.isfile(state_path(out))):
         task.result.update(mode="verify_only", out=out)
-        return _verify_existing(out, a.md5 or embedded_hash(info["file"]), task.result)
+        return _verify_existing(out, _expected_digest(a, info), task.result)
     if not a.probe and a.save_as and os.path.exists(out):
         log(c("❌ 副本路径已被占用，请重试", C_BAD))
         return 1
@@ -2676,7 +2738,8 @@ def _execute(a, task):
     for m, r in _probe_all(mirrors, catalog_urls is not None, metadata_only=adaptive):
         if cancelled():
             return bail()
-        if r["ok"] and (r["size"] <= 0 or (catalog_urls is None and size and r["size"] != size)):
+        if r["ok"] and (r["size"] <= 0 or (catalog_urls is None and size and r["size"] != size)
+                        or (getattr(a,"catalog_size",None) and r["size"]!=a.catalog_size)):
             r.update(ok=False, err="文件大小不一致，已排除该镜像")
         q = m.get("quality", "?")
         measure["probe"].append({
@@ -2721,7 +2784,8 @@ def _execute(a, task):
             task.result["error"] = "各线路报告的文件长度存在冲突，请刷新后重试"
             return 1
     if not alive:
-        task.result["error"] = "所有下载线路均不可用，请稍后重试"
+        only = measure["probe"][0] if len(measure["probe"])==1 else {}
+        task.result["error"] = only.get("err") or "所有下载线路均不可用，请稍后重试"
         log(c("所有节点均不可用", C_BAD))
         return 1
 
@@ -2742,7 +2806,7 @@ def _execute(a, task):
         "size": size, "out": None if a.probe else out,
         "disk_type": dtype, "disk_text": dtext,
         "disk_cap_conns": cap_conns, "disk_hint": hint_text,
-        "md5_prefix": a.md5 or embedded_hash(info["file"]),
+        "md5_prefix": _expected_digest(a, info),
         "device": re.split(r"[_-]", re.sub("^miui_", "", info["file"]), 1)[0],
         "mirrors": [{"tag": v["tag"], "host": v["host"], "enabled": v["ok"],
                      "note": v.get("err") or v["host"]} for v in measure["probe"]],
@@ -2769,7 +2833,7 @@ def _execute(a, task):
             rc = _prepare_output(a, task, info, out, size)
         if rc is not None:
             return rc
-        strategy = AdaptivePlan(alive, a.md5 or embedded_hash(info["file"]), measure, m_emit, task.result)
+        strategy = AdaptivePlan(alive, _expected_digest(a, info), measure, m_emit, task.result)
         plan, alt = [strategy.primary] * min(4, budget), []
     else:
         selection = _select_connections(a, alive, size, budget, measure, m_emit)
@@ -2814,20 +2878,22 @@ def _execute(a, task):
         if pool:
             pool.leave(d)
     if not completed:
+        if d.fatal and "下载配额" in d.fatal[0]:
+            task.result["error"] = "来源未继续提供文件，可能超出配额。已停止传输，请稍后重试。"
         task.result.update(resumable=not d.state_error and os.path.isfile(state_path(out)))
         return bail() if cancelled() or (d.stop.is_set() and not d.fatal) else 1
 
-    expected = a.md5 or embedded_hash(info["file"])
+    expected = _expected_digest(a, info)
     if expected and (a.md5 or not a.no_verify):
         stage("verify", "完整性校验", 4)
-        _, good = verify_md5(out, expected)
+        _, good = verify_digest(out, expected)
         task.result["verification"] = "passed" if good else "failed"
         # 全满断点不能用于修复校验失败的文件。失败时保留数据以供排查。
         _remove_checkpoint(out)
         if not good:
             return 2
     else:
-        log(c("⚠ 下载完成，未执行 MD5 校验", C_WARN))
+        log(c("⚠ 下载完成，未执行摘要校验", C_WARN))
         _remove_checkpoint(out)
     log(c("全部完成 ✅", C_OK))
     return 0
@@ -3024,7 +3090,8 @@ class MiromEngine(threading.Thread):
                  retune=False, insecure=False, no_lock=False, force=False,
                  budget=120.0, max_conns=256, probe=False, extra_args=None,
                  catalog_urls=None, system_proxy=False, protect_existing=False,
-                 transfer_pool=None, transfer_group=None):
+                 transfer_pool=None, transfer_group=None, catalog_brand="xiaomi",
+                 catalog_file=None, catalog_version=None, catalog_sha256=None, catalog_size=None):
         threading.Thread.__init__(self, daemon=True, name="mirom-engine")
         self.result = None
         self._dl = None          # 当前 Downloader, 供 pause/resume/cancel 用
@@ -3072,6 +3139,10 @@ class MiromEngine(threading.Thread):
                              % (sorted(_bad), ", ".join(sorted(_valid))))
         for _k, _v in _extra.items():
             setattr(d, _k, _v)
+        if catalog_sha256 and not re.fullmatch("[a-fA-F0-9]{64}",catalog_sha256):
+            raise ValueError("SHA-256 格式无效")
+        d.catalog_sha256,d.catalog_size = catalog_sha256,catalog_size
+        d.catalog_brand, d.catalog_file, d.catalog_version = catalog_brand, catalog_file, catalog_version
         d.catalog_urls = tuple(catalog_urls) if catalog_urls is not None else None
         d.transfer_group = transfer_group
         d.transfer_pool = transfer_pool

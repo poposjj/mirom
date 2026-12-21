@@ -20,6 +20,7 @@ from desktop import Window, load_history
 from catalog import INDEX
 from transfers import TransferPool
 import mirom as M
+import feeds
 
 
 class Client:
@@ -204,8 +205,13 @@ class DesktopTests(unittest.TestCase):
     def connect(self, mirror, timeout=8, **kwargs):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=timeout)
         request = conn.request
-        conn.request = lambda method, url, headers: request(method, url, headers={
-            **headers, "X-Test": mirror["tag"]})
+        def send(method,url,headers):
+            if mirror["tag"]=="archive":
+                from urllib.parse import parse_qs, urlsplit
+                fid = parse_qs(urlsplit(url).query)["id"][0]
+                url = "/"+self.cloud_files[fid]
+            return request(method,url,headers={**headers,"X-Test":mirror["tag"]})
+        conn.request = send
         conn.connect()
         return conn
 
@@ -259,7 +265,7 @@ class DesktopTests(unittest.TestCase):
 
     def shot(self, name):
         if os.getenv("MIROM_TEST_SHOTS"):
-            pump(170)
+            pump(900 if name.startswith("v4-") else 170)
             dest = Path(os.environ["MIROM_TEST_SHOTS"]) / (name+".png")
             self.assertTrue(self.w.view.grab().save(str(dest)))
 
@@ -474,6 +480,208 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(self.js("[...transfers.values()][0].winner==='cdnorg'"))
         for f, (payload, _) in self.data.items():
             self.assertEqual((self.folder / f).read_bytes(), payload)
+
+    def test_brand_switch_and_shared_cart(self):
+        # 用随程序分发的目录快照点击十个入口，不向外站发请求。
+        self.shutdown()
+        self.w = Window(self.folder, snapshot=True)
+        self.w.resize(1200, 780)
+        self.w.show()
+        self.wait("document.body.dataset.ready==='yes' && rows.length")
+        self.assertTrue(self.js("!document.querySelector('#brandCue,#brandFoot,.brandTip,#brandButton i,#brandButton[title],#brandList i')"))
+        self.assertTrue(self.js("getComputedStyle($('brandButton'),'::before').pointerEvents==='none'"))
+        self.assertTrue(self.js("$('region').selectedOptions[0].textContent.includes('🇨🇳')"))
+        self.assertEqual(self.js("regionText('印度尼西亚版 (印尼版) (ID)')"),"🇮🇩  印度尼西亚")
+        self.assertEqual(self.js("regionText('印度版 (IN)')"),"🇮🇳  印度")
+        self.assertTrue(self.js("regionText('C185').includes('地区代码')"))
+        self.shot("v4-home")
+        self.js("all('.pick')[0].click();$('brandButton').click()")
+        self.wait("$('brandDialog').open && all('[data-maker]').length===10")
+        self.assertTrue(self.js("maker==='xiaomi' && $('brandButton').classList.contains('visited') && $('brandButton').innerText.trim()==='小米'"))
+        self.assertTrue(self.js("all('#brandList button').every((n,i,a)=>n.querySelector('svg,img') && (!i || n.offsetTop>a[i-1].offsetTop))"))
+        self.assertEqual(self.js("all('#brandList b').map(n=>n.textContent).join('/')"),
+                         "小米/REDMI/POCO/一加/OPPO/realme/vivo/iQOO/HUAWEI/HONOR")
+        self.assertEqual(self.js("getComputedStyle(document.querySelector('[data-maker=oneplus] b')).fontWeight"),"900")
+        self.js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))")
+        self.assertEqual(self.js("document.activeElement.dataset.maker"),"redmi")
+        self.js("$('brandList').querySelector('[aria-pressed=true]').focus()")
+        centered = """(()=>{
+          const mid=n=>{const r=n.getBoundingClientRect();return r.left+r.width/2}
+          return [...all('#brandList button'),$('brandButton')].every(btn=>{
+            const range=document.createRange()
+            range.selectNodeContents(btn.querySelector('b'))
+            return Math.abs(mid(range)-mid(btn))<=0.5
+          })
+        })()"""
+        self.assertTrue(self.js(centered))
+        hit = """btn=>{
+           const icon=btn.querySelector('.brandIcon').getBoundingClientRect(), label=btn.querySelector('b').getBoundingClientRect()
+           const a=[icon.left+icon.width/2,icon.top+icon.height/2],b=[label.left+label.width/2,label.top+label.height/2]
+           return [a,b,[(a[0]+b[0])/2,(a[1]+b[1])/2]].every(p=>document.elementFromPoint(...p)===btn)
+        }"""
+        self.assertTrue(self.js("all('#brandList button').every("+hit+")"))
+        self.assertEqual(self.js("all('#brandList svg[data-pose]').length"),9)
+        self.assertEqual(self.js("Array.from(new Set(Object.values(poses))).sort().join('/')"),
+                         "left/lower-left/lower-right/right/top-left/top-right")
+        original_faces = self.js("all('#brandList .brandIcon').map(n=>n.innerHTML).join('')")
+        self.shot("v4-picker")
+        for brand in ("redmi","poco","oneplus","oppo","realme","vivo","iqoo","huawei","honor","xiaomi"):
+            self.js(f"""if(!$('brandDialog').open)$('brandButton').click();
+                document.querySelector('[data-maker={brand}]').click()""")
+            self.wait(f"maker==='{brand}' && models.length && !$('brandDialog').open")
+            self.assertTrue(self.js("models.every(belongs)"))
+            self.assertTrue(self.js("("+hit+")($('brandButton'))"))
+            self.assertTrue(self.js("!document.querySelector('#brandButton i,#brandList i')"))
+            self.assertTrue(self.js("Math.abs($('brandButton').querySelector('b').getBoundingClientRect().x + $('brandButton').querySelector('b').getBoundingClientRect().width/2 - document.querySelector('nav').clientWidth/2)<=0.5"))
+            self.assertTrue(self.js('''(()=>{
+              const btn=$('brandButton'), face=$('brandList').querySelector('[aria-pressed=true]')
+              return ['.brandIcon','b'].every(q=>btn.querySelector(q).outerHTML===face.querySelector(q).outerHTML)
+                && btn.scrollWidth<=btn.clientWidth
+            })()'''))
+            self.assertTrue(self.js("$('brandList').querySelector('[aria-pressed=true]').dataset.maker===maker"))
+            self.assertTrue(self.js("cart.size>=1"))
+            if brand in ("redmi","poco"):
+                continue
+            self.wait("rows.length>0")
+            if brand in ("oneplus","oppo","realme","vivo"):
+                if brand != "vivo":
+                    self.assertTrue(self.js("!document.querySelector('[data-kind=direct]').hidden"))
+                    self.js("document.querySelector('[data-kind=direct]').click()")
+                self.wait("routes.get(expanded)?.routes?.length>0")
+                self.js("document.querySelector('.expanded .pick').click()")
+                self.shot("v4-"+brand)
+            elif brand != "xiaomi":
+                self.wait("routes.get(expanded)?.routes?.length>0")
+                self.assertTrue(self.js("all('.get.outside').every(n=>n.closest('article').querySelector('.pick').disabled)"))
+                if brand in ("huawei","honor"):
+                    self.assertTrue(self.js("rows.some(r=>r.kind==='component'&&r.sha256)&&!rows.some(r=>r.drive)"))
+                    self.shot("v4-direct-"+brand)
+                    archive = "huawei-pura-80-hed-lx9" if brand=="huawei" else "honor-90-5g-rea-nx9"
+                    self.js(f"choose(models.find(m=>m.regions.some(r=>r.page.endsWith('/{archive}'))))")
+                    self.wait("rows.some(r=>r.drive)&&routes.get(expanded)?.routes?.length>0")
+                    self.js("document.querySelector('.expanded .get').click()")
+                    self.wait("$('confirmArchive').open")
+                    self.js("$('backArchive').click()")
+                    self.assertEqual(self.js("transfers.size"),0)
+                if brand=="iqoo":
+                    self.assertTrue(self.js("rows.some(r=>r.kind==='recovery'&&r.sha256)&&rows.some(r=>r.kind==='ota')"))
+                    self.assertTrue(self.js("current.regions.length>=3"))
+                self.shot("v4-"+brand)
+        self.assertEqual(self.js("all('#brandList .brandIcon').map(n=>n.innerHTML).join('')"), original_faces)
+        self.js("$('cartView').click()")
+        self.wait("$('cartDialog').open && cart.size===5")
+        self.shot("v4-cart")
+        self.w.resize(900,570)
+        self.js("$('cartClose').click();$('brandButton').click()")
+        pump(140)
+        self.assertTrue(self.js("$('brandDialog').getBoundingClientRect().right<=innerWidth && $('brandDialog').scrollHeight<innerHeight"))
+        self.assertTrue(self.js(centered))
+        self.shot("v4-min")
+
+    def test_public_cloud_and_direct_batch(self):
+        self.data = dict(self.data)
+        self.cloud_files = {"f"*22:"Cloud_A.zip","g"*22:"Cloud_B.zip"}
+        base = self.catalog
+        cloud_rows = []
+        for fid,filename in self.cloud_files.items():
+            payload = b"PK"+fid.encode()*(M.MB//6)
+            self.data[filename] = payload,hashlib.md5(payload).hexdigest()
+            cloud_rows.append(dict(file=filename,page="@honor/archive/honor-test",brand="honor",
+                                   version="8.0",android="",kind="archive",drive=fid,channel="存档",date="—",size="4 MB"))
+
+        def catalog(path, filename="", fresh=False):
+            if path=="@honor":
+                data = [dict(name="荣耀", code="honor:test", display="第三方存档",
+                             regions=[dict(name="存档",page=cloud_rows[0]["page"])])]
+            elif path==cloud_rows[0]["page"]:
+                if filename:
+                    fid = next(k for k,v in self.cloud_files.items() if v==filename)
+                    data = dict(urls=[feeds.drive_url(fid)],drive=fid)
+                else:
+                    data = cloud_rows
+            else:
+                return base(path,filename,fresh)
+            return dict(data=data,time=int(time.time()))
+
+        self.w.bridge.store.get = catalog
+        self.js("switchBrand('honor')")
+        self.wait("rows.length===2 && rows[0].drive")
+        self.js("$('pickAll').click();switchBrand('xiaomi')")
+        self.wait("rows.length && !rows[0].drive && cart.size===2")
+        with patch.object(feeds,"resolve_public",side_effect=lambda url,name:url) as check:
+            self.js("all('.pick')[0].click();$('batch').click()")
+            self.wait("transfers.size===3 && groups.size===1")
+            self.assertFalse(self.js("$('confirmArchive').open"))
+            self.assertEqual(check.call_count,2)
+            self.wait("!activeJobs().length",timeout=18)
+        self.assertTrue(self.js("[...transfers.values()].every(t=>t.result.ok)"))
+        for file in self.cloud_files.values():
+            self.assertEqual((self.folder/file).read_bytes(),self.data[file][0])
+        payloads=[f for f,tag,start,end in self.requests if tag=="archive" and end>1]
+        self.assertEqual(list(dict.fromkeys(payloads)),list(self.cloud_files.values()))
+        self.assertEqual(payloads,sorted(payloads))
+        self.assertNotIn("confirm=", (self.folder/"downloads.json").read_text(encoding="utf8"))
+
+    def test_cross_vendor_transfer(self):
+        base = self.catalog
+        mapping = {"oneplus":"一加 13","oppo":"OPPO Find X8","realme":"真我 Realme 10",
+                   "vivo":"vivo X100","iqoo":"iQOO 13","honor":"荣耀 100 Pro","huawei":"华为 Pura 70 Pro"}
+        self.data = dict(self.data)
+        vendor_files = {}
+        for i, key in enumerate(mapping):
+            filename = ("PD2309F-update-full_1707035085.zip" if key=="vivo" else key+"-ota-example.zip")
+            filename = {"iqoo":"PD2408F-update-full.zip","honor":"update_full_base.zip",
+                        "huawei":"update_full_preload.zip"}.get(key,filename)
+            payload = b"PK"+bytes([65+i])*(M.MB*4+31)
+            self.data[filename] = payload,hashlib.md5(payload).hexdigest()
+            vendor_files[key] = filename
+
+        def catalog(path, filename="", fresh=False):
+            if not path.startswith("@"):
+                return base(path,filename,fresh)
+            key = path.split("/")[0][1:]
+            if "/" not in path:
+                data = [dict(name=mapping[key], code=key+":model", display="测试",
+                             regions=[dict(name="测试地区",page=path+"/model")])]
+            elif filename:
+                hosts = (["in-sysup-txdl.vivoglobal.com"] if key in ("vivo","iqoo") else
+                         ["gauss-otacostmanual-cn.allawnfs.com","componentota-manual-cn.allawnfs.com"])
+                data = dict(urls=["https://"+h+"/ota/"+filename for h in hosts],
+                            md5=self.data[filename][1] if key in ("oneplus","oppo","realme") else None)
+                if key=="honor":
+                    data["urls"]=["https://update.hihonorcdn.com/TDS/data/bl/files/v1/f1/full/"+filename]
+                if key=="huawei":
+                    data["urls"]=["https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/test/v3/abc/full/"+filename]
+                if not data["md5"]:
+                    data.update(exact=len(self.data[filename][0]),sha256=hashlib.sha256(self.data[filename][0]).hexdigest())
+            else:
+                data = [dict(file=vendor_files[key],page=path+"/v1",brand=key,
+                             version="15.0.2",android="",channel="测试",kind="recovery",date="—",size="4 MB")]
+            return dict(data=data,time=int(time.time()))
+
+        self.w.bridge.store.get = catalog
+        self.js("all('.pick')[0].click()")
+        for key in mapping:
+            self.js(f"switchBrand('{key}')")
+            self.wait(f"maker==='{key}' && rows[0]?.brand==='{key}' && routes.has(rows[0].file)")
+            self.js("all('.pick')[0].click()")
+        self.wait("cart.size===8")
+        self.js("$('batch').click()")
+        self.wait("transfers.size===8 && groups.size===1")
+        self.js("switchBrand('xiaomi')")
+        self.wait("!activeJobs().length",timeout=24)
+        self.assertTrue(self.js("[...transfers.values()].every(j=>j.result.ok)"),
+                        self.js("JSON.stringify([...transfers.values()].map(j=>j.result))"))
+        self.assertEqual(self.js("cart.size"),0)
+        for name in [self.rows[0]["file"],*vendor_files.values()]:
+            self.assertEqual(hashlib.md5((self.folder/name).read_bytes()).hexdigest(),self.data[name][1])
+            spans=sorted((start,end) for f,_,start,end in self.requests if f==name and end>1)
+            total=0
+            for start,end in spans:
+                self.assertEqual(start,total)
+                total=end+1
+            self.assertEqual(total,len(self.data[name][0]))
+        self.assertEqual(len({j["group"] for j in load_history(self.folder/"downloads.json")}),1)
 
     def test_close_batch(self):
         self.js("$('pickAll').click();$('batch').click()")

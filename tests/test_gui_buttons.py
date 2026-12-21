@@ -253,9 +253,7 @@ chk("A13 菜单-关于弹窗 (含免责声明)", ok_about,
 # ── A14 菜单项清点 ──
 allacts = []
 for m in w.menuBar().findChildren(QMenu):
-    for a in m.actions():
-        if a.text():
-            allacts.append(a.text().replace("&", ""))
+    allacts.extend(a.text().replace("&", "") for a in m.actions() if a.text())
 chk("A14 菜单项总数 >= 20", len(allacts) >= 20, "%d 项" % len(allacts))
 
 # ── A15 徽章刷新 ──

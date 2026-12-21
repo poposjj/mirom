@@ -810,7 +810,7 @@ for flag in ("--version", "--selftest"):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     for entry, label in ((_engine, "mirom.py"), (_gui, "mirom_gui.py")):
-        brand = "MiRom" if entry == _gui else "mirom"
+        brand = "白熊下载器"
         want = f"{brand} {M.VERSION}" if flag == "--version" else "PASS"
         try:
             t0 = time.time()
