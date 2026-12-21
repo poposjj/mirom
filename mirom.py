@@ -1533,6 +1533,15 @@ class Downloader:
                                 disk_local = 0.0
                                 self.per[m["tag"]] = self.per.get(m["tag"], 0) + len(b)
                         if pos > e:
+                            if self.adaptive:
+                                # Python 3.10 的 read1 读满 Content-Length 后仍可能保留响应。
+                                # 复用连接前显式结束响应，避免下一段已发出却无法读取。
+                                r.close()
+                                if r.chunked:
+                                    # 读满所需字节时，分块编码的结束标记可能还没消费。
+                                    self._unregister(conn)
+                                    conn.close()
+                                    conn = None
                             good = True
                             backoff = 0.4
                         break

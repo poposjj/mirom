@@ -59,9 +59,17 @@ class Handler(BaseHTTPRequestHandler):
         if quiet:
             self.send_header("Connection", "close")
         self.send_header("Content-Range", f"bytes {start}-{end}/{len(case.data)}")
-        self.send_header("Content-Length", str(length))
+        chunked = case.chunked and length > MB
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        else:
+            self.send_header("Content-Length", str(length))
         self.send_header("ETag", '"new"' if tag == case.changed and not is_info else '"original"')
         self.end_headers()
+        if chunked:
+            case.events.append((start, end, tag))
+            self.wfile.write(f"{length:x}\r\n".encode() + case.data[start:end+1] + b"\r\n0\r\n\r\n")
+            return
         if quiet:
             case.blocked.append((start, time.monotonic()))
             self.connection.settimeout(9)
@@ -98,7 +106,7 @@ class AdaptiveTests(unittest.TestCase):
         threading.Thread(target=self.http.serve_forever, args=(.05,), daemon=True).start()
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
-        self.reject = self.ramp = self.degrade = False
+        self.reject = self.ramp = self.degrade = self.chunked = False
         self.silent = self.tail_flow = False
         self.blocked = []
         self.changed = None
@@ -173,10 +181,19 @@ class AdaptiveTests(unittest.TestCase):
         self.finish()
         self.verify_ranges()
         self.assertEqual(self.job.result["sample_bytes"], 4*MB)
+        self.assertEqual(self.points[-1]["retries"], 0)
         self.assertEqual(self.job.result["selected"], "cdnorg")
         self.assertEqual(sum(b-a+1 for a, b, _ in self.events), len(self.data)+4)
         self.assertEqual([r["lanes"] for r in self.measures[-1]["probe"]], [2, 2])
         print("payload", len(self.data), "received", len(self.data)+4, "reused", 4*MB)
+
+    def test_chunked_range_reuse(self):
+        self.chunked = True
+        self.setup_file(12*MB+117)
+        self.start(cap=1)
+        self.finish()
+        self.verify_ranges()
+        self.assertEqual(self.points[-1]["retries"], 0)
 
     def test_limits(self):
         for limit, size in ((.01, 23003), (.25, 675117), (2, 9*MB+13)):
