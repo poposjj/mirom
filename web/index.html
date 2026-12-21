@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiRom</title>
+<link rel="icon" href="/logo.png">
+<link rel="preload" href="/fonts/inter-frozen-medium.otf" as="font" type="font/otf" crossorigin>
+<link rel="preload" href="/fonts/source-han-sans-cn-medium.otf" as="font" type="font/otf" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script defer src="/qt.js"></script><script defer src="/queue.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+<nav>
+  <div class="brand"><img src="/logo.png" alt="MiRom"><b>MiRom</b></div>
+  <button data-tab="library" class="on"><i data-i="grid"></i>固件库</button>
+  <button data-tab="downloads"><i data-i="down"></i>下载<span id="dot" hidden></span></button>
+  <div class="grow"></div>
+  <button data-tab="donate"><i data-i="heart"></i>捐赠</button>
+  <button data-tab="settings"><i data-i="gear"></i>设置</button>
+  <small id="ver"></small>
+</nav>
+<main id="library" class="page">
+  <aside>
+    <div class="side-head">
+      <div class="row"><h2>选择机型</h2><span id="count"></span></div>
+      <label class="search"><i data-i="search"></i><input type="search" id="query" placeholder="搜索机型或代号" aria-label="搜索机型或代号" autocomplete="off"><kbd>Ctrl K</kbd></label>
+      <div class="switch"><button id="all" class="on">全部机型</button><button id="stars"><i data-i="star"></i>我的收藏</button></div>
+    </div>
+    <div id="models" class="scroll"><div class="empty">正在同步机型…</div></div>
+    <button id="mini" hidden><i data-i="down"></i><span id="miniText"></span></button>
+  </aside>
+  <section class="catalog">
+    <header class="row">
+      <div class="heading"><h1 id="name">ROM 资源库</h1><div id="code"></div></div>
+      <button id="fav" class="icon" aria-label="收藏当前机型" title="收藏当前机型"><i data-i="star"></i></button>
+      <div class="grow"></div>
+      <label class="picker"><i data-i="globe"></i><select id="region" aria-label="选择地区"></select><i data-i="chev"></i></label>
+    </header>
+    <div class="row filters">
+      <div class="tabs" id="filters">
+        <button data-kind="all" class="on">全部版本</button>
+        <button data-kind="recovery">卡刷包</button>
+        <button data-kind="fastboot">线刷包</button>
+        <button data-kind="ota" hidden>增量包</button>
+      </div>
+      <span class="grow"></span>
+      <label class="search"><i data-i="search"></i><input id="version" type="search" placeholder="筛选版本号" aria-label="筛选版本号"></label>
+    </div>
+    <div id="warning" class="banner" hidden></div>
+    <div class="table">
+      <div class="cols thead"><input type="checkbox" id="pickAll" aria-label="全选筛选结果" title="全选当前列表"><span>系统版本</span><span>类型</span><span>大小</span><span>发布日期</span><span></span></div>
+      <div id="versions" class="scroll"><div class="empty">正在读取版本…</div></div>
+    </div>
+    <div id="cartBar" class="row" hidden>
+      <button id="cartView"><i data-i="cart"></i><b id="picked"></b><i data-i="chev"></i></button>
+      <span id="pickedSize"></span><div class="grow"></div>
+      <button class="text" id="clearCart">清空</button><button id="batch" class="primary"><i data-i="down"></i>一键下载</button>
+    </div>
+    <footer class="row"><span id="rowCount"></span><div class="grow"></div><span id="syncState">正在连接本机服务</span><button id="refresh" class="icon" title="同步机型和当前版本" aria-label="刷新目录"><i data-i="refresh"></i></button></footer>
+  </section>
+</main>
+<dialog id="cartDialog" aria-labelledby="cartTitle">
+  <div class="row"><h2 id="cartTitle">下载清单</h2><div class="grow"></div><button id="cartClose" class="plain">继续选择</button></div>
+  <div id="pickedRows" class="scroll"></div>
+  <div class="row"><span id="cartTotal"></span><div class="grow"></div><button class="primary" id="cartStart"><i data-i="down"></i>一键下载</button></div>
+</dialog>
+<main class="page single scroll" id="downloads" hidden>
+  <section>
+    <div class="row"><button id="back" class="plain" hidden><i data-i="chev"></i>任务列表</button><h1 id="downloadsTitle">下载</h1><div class="grow"></div><button class="plain open"><i data-i="folder"></i>打开下载目录</button><button class="plain" id="collapse"><i data-i="minus"></i>收起</button></div>
+    <div id="queue">
+      <div class="row queueHead">
+        <div class="tabs"><button class="on" id="live">进行中</button><button id="past">下载记录</button></div>
+        <div class="grow"></div><span id="sumSpeed"></span><button class="plain" id="clearHistory" hidden>清空记录</button>
+      </div>
+      <div id="jobList"></div>
+      <div id="noTask" class="box empty"><i data-i="down"></i><h2 id="emptyTitle">还没有下载任务</h2><p id="emptyText">勾选多个版本可加入清单，一键下载。</p><button class="primary" data-tab="library">浏览固件库</button></div>
+    </div>
+    <div id="members" hidden><div class="row"><b id="groupTitle"></b><div class="grow"></div><span id="groupSpeed"></span><button class="text" id="batchPause">全部暂停</button><button class="text" id="batchCancel">取消本批</button></div><div id="memberList" class="scroll"></div></div>
+    <div id="task" hidden>
+      <div class="box">
+        <div class="row"><h2 id="taskTitle"></h2><div class="grow"></div><span id="taskStatus"></span></div>
+        <div id="filename"></div><div id="recordInfo" hidden></div>
+        <div id="track"><div id="fill"></div></div>
+        <div class="row"><b id="pct">—</b><span id="traffic"></span><div class="grow"></div><span id="speed"></span><span id="eta"></span></div>
+        <div class="row controls"><span id="limitBadge" hidden></span><span id="outcome" role="status"></span><span class="grow"></span>
+          <button id="cancel" class="plain">取消</button><button class="primary" id="pause" disabled>暂停</button><button class="primary" id="retry" hidden>重新尝试</button></div>
+      </div>
+      <div class="box chart">
+        <div class="row"><h2>实时速度</h2><div class="grow"></div><div class="tabs" id="ranges"><button data-window="30">30 秒</button><button data-window="60" class="on">60 秒</button><button data-window="0">全程</button></div></div>
+        <div id="stats"><div title="最近 3 秒写入的文件数据除以这段时间。刚开始时按实际用时计算。">当前速度<b id="nowSpeed">—</b></div><div>平均速度<b id="avgSpeed">—</b></div><div title="取完整的 3 秒滚动均速的最高值。全程不足 3 秒时取本次均速。"><span id="peakLabel">3 秒峰值</span><b id="peakSpeed">—</b></div><div>已用时间<b id="elapsed">—</b></div><div title="正在请求数据的连接数 / 调度目标。连接数降低时，已开始的请求可先完成。">连接（活跃 / 目标）<b id="connections">—</b></div></div>
+        <div id="plot"><canvas id="chart"></canvas><span id="graphWait">传输开始后显示速度曲线</span><span id="hover" hidden></span></div>
+        <div class="legend"><span></span>下载速度（近 3 秒）<i></i>本次平均<em id="switchKey" hidden>切换线路</em><em id="adjustKey" hidden>调整连接</em></div>
+      </div>
+      <div class="box routes-box"><div class="row"><h2>分片测速</h2><span id="reuse"></span><div class="grow"></div><span id="winner"></span></div><div id="results"></div></div>
+      <details class="box"><summary>任务日志</summary><pre id="logs"></pre></details>
+    </div>
+  </section>
+</main>
+<main id="donate" class="page single scroll" hidden>
+  <section>
+    <header class="thanks">
+      <img src="/logo.png" alt="" width="76" height="76">
+      <div><h1>谢谢你使用 MiRom</h1>
+        <p>做这个小工具，是想让大家找固件时少翻几页，下载时少等一会儿。</p>
+        <p>如果它帮你省了时间，欢迎请我喝杯咖啡。</p>
+      </div>
+    </header>
+    <div class="pay-grid">
+      <button class="pay-card ali" data-pay="alipay" aria-label="查看支付宝收款码原图">
+        <span class="pay-label">支付宝</span>
+        <span class="pay-frame"><span class="pay-window"><img src="/donate/alipay.jpg" alt="支付宝收款码" draggable="false"></span></span>
+        <span class="pay-account">oioi666</span>
+        <span class="pay-zoom"><i data-i="zoom"></i>查看原图</span>
+      </button>
+      <button class="pay-card wx" data-pay="wechat" aria-label="查看微信赞赏码原图">
+        <span class="pay-label">微信</span>
+        <span class="pay-frame"><span class="pay-window"><img src="/donate/wechat.jpg" alt="微信赞赏码" draggable="false"></span></span>
+        <span class="pay-account">oioi</span>
+        <span class="pay-zoom"><i data-i="zoom"></i>查看原图</span>
+      </button>
+    </div>
+    <div class="gratitude"><i data-i="heart"></i>每一份赞赏、每一条反馈，都让我更有动力把 MiRom 做得更好。谢谢你！</div>
+    <p class="voluntary">捐赠完全自愿，所有功能均可免费使用。</p>
+    <dialog id="payDialog" aria-labelledby="payTitle">
+      <div class="row"><h2 id="payTitle"></h2><span class="grow"></span><button class="plain" id="payClose" autofocus>关闭</button></div>
+      <img id="payImage" alt="">
+    </dialog>
+  </section>
+</main>
+<main class="page single scroll" id="settings" hidden>
+  <section>
+    <h1>下载设置</h1>
+    <div class="box">
+      <div class="row"><i class="accent" data-i="folder"></i><h2>保存位置</h2><div class="grow"></div><button class="plain" id="folder">更改目录</button></div>
+      <div id="path"></div><button class="text" id="reset">恢复系统下载目录</button>
+    </div>
+    <div class="box">
+      <div class="row"><i class="accent" data-i="speed"></i><h2>限制下载速度</h2><span class="grow"></span>
+      <label class="toggle"><input id="limiter" type="checkbox" aria-label="限制下载速度"><span></span></label></div>
+      <p>所有任务共用一个总上限，测速分片也计入。设置从下一次下载开始生效。</p>
+      <div class="row" id="limitRow" hidden><input id="limit" type="number" min="0.01" max="10000" step="0.01" value="2" aria-label="下载速度上限"> MB/s <button id="saveLimit" class="primary">保存上限</button></div>
+    </div>
+    <div class="explain"><i data-i="check"></i>自动选择下载线路，代理跟随系统。有校验值时自动核对文件。</div>
+    <p id="locked" hidden>全部任务结束后可以修改设置。</p>
+    <div class="about">MiRom <span id="aboutVer"></span>　·　by poposjj　·　固件索引来自 XiaomiROM.com</div>
+  </section>
+</main>
+
+<dialog id="confirmStop"><h2>取消这个批次？</h2><p>保留已下载的文件和可用断点，其他任务继续。</p><div class="row"><div class="grow"></div><button id="keepBatch" class="plain">返回</button><button id="stopBatch" class="primary">取消本批</button></div></dialog>
+<dialog id="confirmClear"><h2>清空下载记录？</h2><p>仅清除已结束的任务记录。保留下载文件和断点。</p><div class="row"><div class="grow"></div><button class="plain" id="keepHistory">取消</button><button id="eraseHistory" class="primary">清空记录</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

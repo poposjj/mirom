@@ -1,14 +1,12 @@
 # -*- coding: utf-8 -*-
-"""
-mirom GUI —— 小米 ROM 下载加速器 (PySide6 + PySide6-Fluent-Widgets + pyqtgraph)
+"""3.0 的默认入口是 desktop.py。保留 --classic 供旧版界面回归。"""
+if __name__ == "__main__":
+    import sys as _sys
+    if "--classic" not in _sys.argv:
+        from desktop import main as _main
+        _sys.exit(_main())
+    _sys.argv.remove("--classic")
 
-设计原则:
-  · 全部用代码描述界面, 不依赖任何设计稿/在线服务
-  · 支持 --shot 离屏渲染成 PNG, 便于快速自检与回归
-运行:
-  python mirom_gui.py              正常启动
-  python mirom_gui.py --shot x.png 渲染一张截图后退出 (自动用假数据填充)
-"""
 import json
 from bisect import bisect_left
 import math

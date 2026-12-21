@@ -8,7 +8,7 @@
 
 用法:
   set GH_TOKEN=github_pat_xxx
-  python tools/release_github.py            # 打包并发布 v2.0.0
+  python tools/release_github.py            # 打包并发布 v3.0.0
   python tools/release_github.py --no-upload  # 只压 zip, 不上传
 """
 import json
@@ -26,7 +26,7 @@ from _console import force_utf8      # noqa: E402
 force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIST = os.path.join(ROOT, "dist", "mirom")
+DIST = os.path.join(ROOT, "dist", "MiRom")
 REPO = "poposjj/mirom"
 sys.path.insert(0, ROOT)
 from mirom import VERSION
@@ -69,7 +69,7 @@ def make_zip():
         for dirpath, _dirs, files in os.walk(DIST):
             for fn in files:
                 fp = os.path.join(dirpath, fn)
-                arc = os.path.join("mirom", os.path.relpath(fp, DIST))
+                arc = os.path.join("MiRom", os.path.relpath(fp, DIST))
                 z.write(fp, arc)
                 n += 1
     sz = os.path.getsize(out)
@@ -133,18 +133,12 @@ def main():
         return 0
 
     print("\n  创建 Release %s ..." % TAG)
-    body = """## mirom %s
-
-- 支持 HyperOS 完整包、增量包和线刷包的 MD5 前缀，也可输入完整的 32 位 MD5。
-- 修正同名文件处理、续传、校验失败重试、手动并发和低速限流。
-- 探测与写入均校验返回范围。小包减少重复测速。
-- 同步菜单、按钮和快捷键状态，区分测速、下载、校验和取消结果。
-
-Windows 64 位用户请解压整个 mirom-%s-win64.zip，保留 _internal 文件夹。
-请粘贴公开的 ROM 文件直链。实际速度取决于线路、服务器响应和本地磁盘。
-
-[使用说明](https://github.com/poposjj/mirom#readme)
-""" % (VERSION, VERSION)
+    from pathlib import Path
+    changelog = (Path(ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = changelog.partition("## [" + VERSION + "]")[2]
+    body = section.partition("\n## [")[0].strip()
+    if not body:
+        raise SystemExit("缺少当前版本的更新日志")
     try:
         rel = call("POST", "/repos/%s/releases" % REPO, {
             "tag_name": TAG,

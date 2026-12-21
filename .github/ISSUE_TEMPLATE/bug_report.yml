@@ -8,8 +8,7 @@ body:
       value: |
         感谢反馈！为了能快速定位，请把下面几项填一下。
 
-        **最快的办法**：先跑一次诊断，把生成的文件贴上来。
-        > 软件里点「工具 → 诊断报告」，或命令行跑 `mirom.exe --diag 报告.txt`
+        在解压目录打开 PowerShell，运行 `.\MiRom.exe --diag 报告.txt`。分享报告前请先检查并隐去个人信息。
 
   - type: textarea
     id: what-happened
@@ -17,8 +16,7 @@ body:
       label: 发生了什么
       description: 你点了什么、期望发生什么、实际发生了什么
       placeholder: |
-        我点了「开始下载」，期望它开始下载，
-        结果进度条一直停在 0% 不动，日志里显示……
+        我选择了三个版本并点击「一键下载」，其中一个文件进度一直停在 0%，任务日志显示……
     validations:
       required: true
 
@@ -28,8 +26,8 @@ body:
       label: 复现步骤
       description: 能稳定复现的话，请写清楚每一步
       placeholder: |
-        1. 粘贴链接 https://...
-        2. 点「开始下载」
+        1. 选择机型、地区和版本
+        2. 点「下载」或「一键下载」
         3. 等 30 秒
         4. 看到 xxx
     validations:
@@ -40,8 +38,7 @@ body:
     attributes:
       label: 诊断报告
       description: |
-        「工具 → 诊断报告」生成的 mirom_diag.txt 内容，直接粘贴进来。
-        里面有版本、系统信息、引擎自检结果 —— 大部分问题看一眼这个就能定位。
+        粘贴「报告.txt」中与问题相关的版本、系统信息和引擎自检结果。
       render: text
     validations:
       required: false
@@ -51,7 +48,7 @@ body:
     attributes:
       label: 运行日志
       description: |
-        软件右下角「运行日志」区的内容。「编辑 → 复制全部日志」可以一次复制完。
+        在「下载」中点开任务，批量任务请先选中出错的文件。展开底部「任务日志」，复制问题发生前后的记录。
       render: text
     validations:
       required: false
@@ -59,9 +56,9 @@ body:
   - type: input
     id: rom-url
     attributes:
-      label: 涉及的 ROM 链接
-      description: 出问题的那条下载链接（如果方便提供）
-      placeholder: https://bigota.d.miui.com/...
+      label: 机型、地区与 ROM 版本
+      description: 可附上刷机包类型、文件名和出问题的线路
+      placeholder: 小米 14T Pro，国行版，卡刷包，版本号……
     validations:
       required: false
 
@@ -69,8 +66,9 @@ body:
     id: version
     attributes:
       label: 软件版本
-      description: 「帮助 → 关于」里能看到
+      description: 可在窗口标题栏或左侧菜单底部查看
       options:
+        - 3.0.0
         - 2.0.0
         - 1.1.0
         - 1.0.0
@@ -84,7 +82,7 @@ body:
       label: 怎么运行的
       options:
         - 下载的 exe 包（解压双击）
-        - 从源码跑（python mirom_gui.py）
+        - 从源码跑（python launcher.py）
         - 命令行模式（python mirom.py）
     validations:
       required: true

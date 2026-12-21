@@ -31,7 +31,7 @@ UNIT = 1 * MB          # 最小调度单元 / 断点续传粒度
 SEED = 16 * MB         # 初始分片大小
 READ = 512 * 1024      # socket 单次读取
 TUNE_CACHE = os.path.join(os.path.expanduser("~"), ".mirom_tune.json")
-VERSION = "2.0.0"
+VERSION = "3.0.0"
 AUTHOR = "poposjj"
 BYLINE = "by %s" % AUTHOR
 
@@ -634,6 +634,12 @@ class RateLimiter:
         self.allowance = 0.0
         self.last = time.monotonic()
         self.slept = 0.0
+        self.capacity = self.rate
+
+    def reset(self):
+        with self.lock:
+            self.last = time.monotonic()
+            self.allowance = 0.0
 
     def consume(self, n, stop=None):
         if self.rate <= 0:
@@ -644,9 +650,9 @@ class RateLimiter:
                 return False
             with self.lock:
                 now = time.monotonic()
-                self.allowance = min(self.rate, self.allowance + (now - self.last) * self.rate)
+                self.allowance = min(self.capacity, self.allowance + (now - self.last) * self.rate)
                 self.last = now
-                amount = min(n, self.rate)
+                amount = min(n, self.capacity)
                 if self.allowance + 1e-6 >= amount:
                     self.allowance = max(0.0, self.allowance - amount)
                     n -= amount
@@ -781,6 +787,37 @@ def parse_url(url):
             "path": path, "source": source}
 
 
+def allowed_route(url, filename):
+    """Only accept direct HTTPS files on Xiaomi's download hosts or the known OSS bucket."""
+    try:
+        ref = urlsplit(url)
+        host = ref.hostname or ""
+        allowed = host.endswith(".d.miui.com") or any(h == host for _, h, *_ in CDN_HOSTS)
+        return bool(allowed and ref.scheme == "https" and ref.netloc.lower() == host
+                    and re.fullmatch(r"[A-Za-z0-9_.+-]+\.(?:zip|tgz|tar\.gz)", filename, re.I)
+                    and ref.path.rsplit("/", 1)[-1] == filename
+                    and parse_url(url)["file"] == filename)
+    except (ValueError, AttributeError):
+        return False
+
+
+def listed_mirrors(urls, filename):
+    """保留站点逐条提供的 URL 和查询参数，禁止跨主机拼接参数。"""
+    rows = []
+    for i, url in enumerate(dict.fromkeys(urls)):
+        if not allowed_route(url, filename):
+            raise ValueError("下载地址与所选固件不符")
+        info = parse_url(url)
+        tag = info["source"] if info["source"] != "unknown" else info["host"].split(".")[0]
+        if any(v["tag"] == tag for v in rows):
+            tag += "-" + str(i + 1)
+        rows.append(dict(tag=tag, host=info["host"], path=info["path"], referer=None,
+                         quality="?", note="XiaomiROM"))
+    if not rows:
+        raise ValueError("没有下载线路")
+    return rows
+
+
 def expand_mirrors(info, extra_hosts=(), include_dead=False):
     # 带查询参数的直链限定在原始服务器，不跨主机复制参数。
     signed = "?" in info["path"]
@@ -811,6 +848,7 @@ def _headers(mirror, rng=None):
 def http_connect(mirror, timeout=25, rcvbuf=2 * MB):
     task = getattr(_local, "task", None)
     proxy, ctx = (task.proxy, task.context) if task else (PROXY, CTX)
+    proxy = mirror.get("proxy", proxy)
     if proxy:
         conn = http.client.HTTPSConnection(*proxy, timeout=timeout, context=ctx)
         conn.set_tunnel(mirror["host"], 443)
@@ -829,7 +867,14 @@ class RangeError(IOError):
     """服务器返回的数据不适用于本次分片，不能继续写入。"""
 
 
-def _validate_range(resp, start, end, expected_size=None):
+def _strong_etag(resp):
+    value = (resp.getheader("ETag") or "").strip()
+    return value if value.startswith('"') and value.endswith('"') else None
+
+
+def _validate_range(resp, start, end, expected_size=None, validator=None):
+    if validator and _strong_etag(resp) not in (None, validator):
+        raise RangeError("相同线路返回的文件标识已改变")
     if resp.status != 206:
         raise RangeError("HTTP %d，未收到请求的分段数据" % resp.status)
     match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", (resp.getheader("Content-Range") or "").strip(), re.I)
@@ -875,7 +920,7 @@ def stall_check(mirror, want=MB, deadline=5.0):
     return got, got == 0, elapsed
 
 
-def probe(mirror):
+def probe(mirror, metadata_only=False):
     r = {"tag": mirror["tag"], "host": mirror["host"], "ok": False}
     try:
         # 直接使用实际传输通道，代理模式不再要求能直连目标。
@@ -890,12 +935,18 @@ def probe(mirror):
             r["status"] = resp.status
             r["server"] = resp.getheader("Server") or ""
             r["size"] = _validate_range(resp, 0, 1)
-            if len(resp.read(2)) != 2:
+            prefix = resp.read(2)
+            if metadata_only:
+                r.update(prefix=prefix, validator=_strong_etag(resp))
+            if len(prefix) != 2:
                 raise RangeError("探测响应不完整")
             r["range"] = True
         finally:
             conn.close()
         mirror["size"] = r["size"]
+        if metadata_only:
+            r["ok"] = True
+            return r
         got, stalled, elapsed = stall_check(mirror, min(MB, r["size"]))
         r.update(stall_got=got, stall_sec=elapsed, stall_rate=got / max(elapsed, 0.001))
         if stalled:
@@ -915,6 +966,31 @@ class Counter:
     def add(self, k):
         with self.lock:
             self.n += k
+
+
+class TransferMeter:
+    """按有效时间和已写入字节计算同一条 3 秒滚动曲线，保留采样窗口边界。"""
+    def __init__(self):
+        self.points = deque([(0., 0)])
+        self.peak = 0.
+        self.speed = 0.
+
+    def sample(self, elapsed, total, finished=False):
+        if elapsed > self.points[-1][0]:
+            self.points.append((elapsed, total))
+            cutoff = max(0., elapsed - 3.)
+            while len(self.points) > 2 and self.points[1][0] <= cutoff:
+                self.points.popleft()
+            t0, n0 = self.points[0]
+            t1, n1 = self.points[1]
+            # 定时器有轻微抖动，用边界两侧的数据按时间插值。
+            before = n0 + (n1 - n0) * (cutoff - t0) / (t1 - t0)
+            self.speed = max(0., total - before) / (elapsed - cutoff)
+            if elapsed >= 3.:
+                self.peak = max(self.peak, self.speed)
+        if finished and 0 < elapsed < 3.:
+            self.peak = total / elapsed
+        return self.speed
 
 
 class _Donate(Exception):
@@ -1077,6 +1153,7 @@ class Downloader:
 
     def __init__(self, mirrors, path, out, size, chunk=SEED, alt=None, prealloc=None,
                  limiter=None, no_prealloc=False, max_conns=None):
+        self.adaptive = None
         self.no_prealloc = no_prealloc
         self.max_conns = max_conns or len(mirrors)
         self.state_error = None
@@ -1106,9 +1183,11 @@ class Downloader:
         self.qlock = threading.Lock()
         self.dlock = threading.Lock()
         self.ctr = Counter()
+        self.meter = TransferMeter()
         self.per = {}
         # written 包含重试字节，只用于诊断。
         self.written = 0
+        self.last_write = None
         self.disk_t = 0.0         # 所有线程阻塞在 write() 上的累计时间
         self.plock = threading.Lock()
         self.inflight = 0         # 已被领走、正在传输中的分片数
@@ -1119,6 +1198,7 @@ class Downloader:
         # ⚠ 实测: 只置 stop 标志, worker 会卡在 r.read(512KB) 里等 socket 超时 (最长 30 秒),
         #   导致 "取消" 迟迟不生效 —— 自动化测试里表现为 2.5 秒后引擎仍 is_alive()。
         self.live_conns = set()
+        self.requests = {}  # 仅统计未结束的 HTTP 请求，不计待命线程或空闲长连接。
         self.clock = threading.Lock()
         self.workers = []
         self.retries = 0
@@ -1284,6 +1364,29 @@ class Downloader:
             self.state_error = str(exc)
             log(c("⚠ 保存断点失败，可能无法续传 (%s)" % exc, C_WARN))
             return False
+    def allow(self, count):
+        """共用限速额度，在请求测速样本及读取正式数据之前执行。"""
+        if self.limiter and not self.limiter.consume(count, self.stop):
+            return False
+        while self.paused.is_set() and not self.stop.wait(.05):
+            pass
+        return not self.stop.is_set()
+
+    def start_workers(self):
+        for i in range(self.nconn):
+            if self.stop.is_set():
+                break
+            if i < len(self.workers) and self.workers[i].is_alive():
+                continue
+            if i == len(self.mirrors):
+                self.mirrors.append(self.adaptive.primary)
+            t = _thread(self.worker, (i,))
+            if i == len(self.workers):
+                self.workers.append(t)
+            else:
+                self.workers[i] = t
+            t.start()
+
     # ---- 工作线程 ----
     def worker(self, idx):
         m = self.mirrors[idx]
@@ -1296,7 +1399,20 @@ class Downloader:
         conn, backoff = None, 0.4
         disk_local = 0.0        # 本线程累计的"阻塞在写盘"的时间
         while not self.stop.is_set():
-            rng = self.take(len(self.workers))
+            if self.adaptive and idx >= self.nconn:
+                # 缩减并发只在完整分片边界进行，不丢弃已接收的数据。
+                if conn is not None:
+                    self._unregister(conn)
+                    conn.close()
+                    conn = None
+                if not self.q:
+                    break
+                self.stop.wait(.1)
+                continue
+            rng = self.take(self.nconn)
+            if rng is None and self.adaptive:
+                # 自适应下载不拆走已分配的区间，队列空时无需等待让位。
+                break
             if rng is None:
                 # 短暂等待 (最多 1 秒): 让"刚被追加的备用线路连接"有机会接手
                 # 正在重排中的尾部分片。等不到就直接退出, 不浪费线程。
@@ -1329,12 +1445,29 @@ class Downloader:
                 while not self.stop.is_set() and att < 15:
                     att += 1
                     try:
+                        if self.adaptive and m is not self.adaptive.primary:
+                            if conn is not None:
+                                self._unregister(conn)
+                                conn.close()
+                                conn = None
+                            m = self.adaptive.primary
                         if conn is None:
-                            conn = http_connect(m)
+                            if self.adaptive:
+                                rcvbuf = max(4096, min(2 * MB, int(self.limiter.rate / 8))) if self.limiter else 2 * MB
+                                conn = http_connect(m, timeout=7, rcvbuf=rcvbuf)
+                            else:
+                                conn = http_connect(m)
                             self._register(conn)
+                        if self.adaptive and m is not self.adaptive.primary:
+                            raise InterruptedError("当前线路已更换")
                         conn.request("GET", m["path"], headers=_headers(m, (pos, e)))
+                        # Connection: close 响应会把套接字从 HTTPConnection 移交给 HTTPResponse。
+                        # 在收响应之前保留当前套接字，以便换线时中断阻塞读取。
+                        self.request_started(conn, m)
+                        if self.adaptive and m is not self.adaptive.primary:
+                            raise InterruptedError("当前线路已更换")
                         r = conn.getresponse()
-                        _validate_range(r, pos, e, self.size)
+                        _validate_range(r, pos, e, self.size, m.get("validator"))
                         while pos <= e and not self.stop.is_set():
                             # ── 暂停检查 ──
                             #   放在读取循环最内层, 暂停延迟 ≈ 一次 512KB 读 (<1ms)。
@@ -1351,11 +1484,20 @@ class Downloader:
                             #   分片, 新连接才有活可干。
                             if self.donate.pop(idx, False):
                                 raise _Donate()
-                            b = r.read(min(READ, e - pos + 1))
+                            if self.adaptive and m is not self.adaptive.primary:
+                                raise InterruptedError("余下区间转交新线路")
+                            count = min(READ, e - pos + 1)
+                            if self.limiter:
+                                count = min(count, max(1, int(self.limiter.rate / 20)), 65536)
+                                if not self.allow(count):
+                                    break
+                            if self.adaptive and not self.limiter:
+                                # 按已收到的数据记账，慢连接不用等齐 512 KiB 才能刷新进度。
+                                b = r.read1(count)
+                            else:
+                                b = r.read(count)
                             if not b:
                                 raise IOError("连接提前关闭")
-                            if self.limiter is not None and not self.limiter.consume(len(b), self.stop):
-                                break
                             if self.stop.is_set():
                                 break
                             tw = time.monotonic()
@@ -1386,6 +1528,7 @@ class Downloader:
                                 marked_upto = upto
                             with self.plock:
                                 self.written += len(b)
+                                self.last_write = time.monotonic()
                                 self.disk_t += disk_local
                                 disk_local = 0.0
                                 self.per[m["tag"]] = self.per.get(m["tag"], 0) + len(b)
@@ -1423,6 +1566,14 @@ class Downloader:
                         donated = True
                         break
                     except RangeError as exc:
+                        if (self.adaptive and not self.stop.is_set() and att < 15
+                                and not str(exc).startswith("写入文件失败")
+                                and self.adaptive.unavailable(m, exc)):
+                            self._unregister(conn)
+                            conn.close()
+                            conn = None
+                            self.retries += 1
+                            continue
                         self.fatal.append("%s@%d %s" % (m["tag"], pos, exc))
                         self.stop.set()
                         self._kick_conns()
@@ -1431,13 +1582,19 @@ class Downloader:
                     except Exception as ex:
                         if self.stop.is_set():
                             break
-                        self.retries += 1
                         self._unregister(conn)
                         try:
                             conn.close()
                         except Exception:
                             pass
                         conn = None
+                        if self.adaptive and m is not self.adaptive.primary:
+                            # 这是调度器主动换线；pos 始终指向首个尚未写入的字节。
+                            att, backoff = 0, .4
+                            continue
+                        self.retries += 1
+                        if self.adaptive and 2 <= att < 15 and self.adaptive.unavailable(m, ex):
+                            continue
                         if att >= 15:
                             self.fatal.append("%s@%d: %s" % (m["tag"], s, str(ex)[:50]))
                             gave_up = True
@@ -1447,6 +1604,10 @@ class Downloader:
                         while time.time() < _end and not self.stop.is_set():
                             time.sleep(min(0.2, max(0.0, _end - time.time())))
                         backoff = min(backoff * 1.8, 6.0)
+                    finally:
+                        if conn is not None:
+                            with self.clock:
+                                self.requests.pop(conn, None)
             finally:
                 with self.ilock:
                     self.inflight -= 1
@@ -1474,8 +1635,9 @@ class Downloader:
         dt = now - self._lt
         if dt < 0.5:
             return None
-        sp = (self.ctr.n - self._ln) / dt
-        self._ln, self._lt = self.ctr.n, now
+        total = self.ctr.n
+        sp = (total - self._ln) / dt
+        self._ln, self._lt = total, now
         return sp
 
     # ---- GUI 控制接口 (CLI 下用不到, 但无副作用) ----
@@ -1489,6 +1651,8 @@ class Downloader:
         if self.paused.is_set():
             self.pause_time += time.monotonic() - self.paused_at
             self.paused_at = None
+            if self.limiter:
+                self.limiter.reset()
             self.paused.clear()
             log(c("已恢复下载", C_OK))
 
@@ -1509,19 +1673,39 @@ class Downloader:
         try:
             with self.clock:
                 self.live_conns.discard(conn)
+                self.requests.pop(conn, None)
         except Exception:
             pass
+
+    def request_started(self, conn, mirror):
+        with self.clock:
+            self.requests[conn] = (mirror, getattr(conn, "sock", None))
+
+    def active_connections(self):
+        with self.clock:
+            return 0 if self.paused.is_set() else len(self.requests)
+
+    def interrupt_stale_requests(self):
+        # 已切换的慢请求可能还堵在 read。只唤醒旧线路，不碰新线路的连接。
+        with self.clock:
+            stale = [sock for source, sock in self.requests.values() if source is not self.adaptive.primary]
+        for sock in stale:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
 
     def _kick_conns(self):
         """把所有在途连接 shutdown 掉, 让阻塞中的 read() 立刻返回 —— 取消/暂停秒生效"""
         try:
             with self.clock:
-                conns = list(self.live_conns)
+                sockets = {getattr(c, "sock", None) for c in self.live_conns}
+                sockets.update(sock for _, sock in self.requests.values())
         except Exception:
             return
-        for c in conns:
+        for sock in sockets:
             try:
-                c.sock.shutdown(socket.SHUT_RDWR)
+                sock.shutdown(socket.SHUT_RDWR)
             except Exception:
                 pass
 
@@ -1539,6 +1723,38 @@ class Downloader:
         self._per_prev = cur
         return out
 
+    def report_progress(self, sp, peak, resumed, active=None):
+        if _hooks()["progress"] is not None:
+            now_t = time.monotonic()
+            dtl = max(0.001, now_t - self._tick_prev)
+            self._tick_prev = now_t
+            w2 = min(self.size, resumed + self.ctr.n) if self.adaptive else self.bm_bytes()
+            end_time = self.last_write if self.adaptive and w2 == self.size and self.last_write else now_t
+            el2 = max(0, (self.paused_at or end_time) - self.t0 - self.pause_time)
+            if self.adaptive:
+                # 传输调度仍使用原始字节差，只有 UI、ETA 和历史统一使用滚动统计。
+                sp = self.meter.sample(el2, w2 - resumed, finished=w2 == self.size)
+                if w2 == self.size or self.paused.is_set() or el2 < .5:
+                    sp = 0.
+            with self.ilock:
+                infl2 = self.inflight
+            emit("progress", {
+                "pct": w2 / self.size * 100,
+                "speed": (sp or 0.0) / MB,
+                "avg": ((w2 - resumed) / el2 / MB) if el2 > 0 else 0.0,
+                "peak": (self.meter.peak if self.adaptive else max(peak, sp or 0)) / MB,
+                "done": w2, "total": self.size,
+                "elapsed": el2,
+                "eta": ((self.size - w2) / sp) if sp and sp > 0 else 0.0,
+                "conns": self.nconn,
+                "active": self.active_connections() if active is None else active,
+                "sample_bytes": self.adaptive.reused if self.adaptive else 0,
+                "queue": len(self.q), "inflight": infl2,
+                "retries": self.retries, "paused": self.paused.is_set(),
+                "lines": self._line_speeds(dtl),
+            })
+
+
     def run(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.out)) or ".", exist_ok=True)
         # 后台预分配若还在跑, 等它结束。正常情况下它在测速阶段就跑完了, 这里不阻塞。
@@ -1546,6 +1762,10 @@ class Downloader:
             log("等待后台预分配完成...")
             self.prealloc.join()
         if self.stop.is_set() or cancelled():
+            # 新文件预分配结束前点击取消，也要留下空位图，避免续传时只校验空文件。
+            if (self.adaptive and self.prealloc is not None and not os.path.exists(self.statefile)
+                    and os.path.isfile(self.out) and os.path.getsize(self.out) == self.size):
+                self.save_state()
             return False
         self.load_state()
         if not os.path.exists(self.out) or os.path.getsize(self.out) != self.size:
@@ -1563,6 +1783,8 @@ class Downloader:
             dt = time.time() - t_pa
             log("   预分配方式=%s, 耗时 %.2f 秒%s"
                 % (mode, dt, "" if dt < 0.5 else " (纯磁盘操作)"))
+        if self.adaptive and not os.path.exists(self.statefile):
+            self.save_state()
         # 计时从"真正开始传输"算起, 否则会把建文件/探测的时间也算进耗时
         self.t0 = time.monotonic()
         self._lt = self.t0
@@ -1574,28 +1796,23 @@ class Downloader:
         if left <= 0:
             log("分片已全部完成, 直接校验")
             return self.verify()
-        log("任务 %s | 剩余 %s | 共 %d 连接 | 分片 %d 个 x %.1f MB"
-            % (human(self.size), human(left), self.nconn, len(self.q),
-               getattr(self, "eff_chunk", self.chunk) / MB))
-        seen = {}
-        for m in self.mirrors:
-            seen[m["tag"]] = seen.get(m["tag"], 0) + 1
-        for t, n in sorted(seen.items(), key=lambda x: -x[1]):
-            host = next(m["host"] for m in self.mirrors if m["tag"] == t)
-            log("   %-7s %-56s %3d 连接" % (t, host[:56], n))
-
-        log("开始传输 (Ctrl+C 可安全中断, 支持续传)")
-        win, last, saves = [], time.monotonic(), time.monotonic()
         samples = []
-        peak = 0.0
-        self.peak = 0.0
+        peak = self.peak = 0.0
         try:
-            for i in range(self.nconn):
-                if self.stop.is_set():
-                    break
-                t = _thread(self.worker, (i,))
-                t.start()
-                self.workers.append(t)
+            if self.adaptive:
+                if self.limiter:
+                    self.limiter.reset()
+                if not self.adaptive.begin(self, resumed):
+                    return False
+                # 线路测试也属于本次下载，纳入本次均速并独立开始并发观测窗口。
+                self.report_progress(self.tick() or self.ctr.n / max(.01, time.monotonic() - self.t0),
+                                     peak, resumed, 0)
+                self._ln, self._lt = self.ctr.n, time.monotonic()
+            log("任务 %s | 剩余 %s | 初始 %d 连接" %
+                (human(self.size), human(self.size - self.done_bytes()), self.nconn))
+            win, last, saves = [], time.monotonic(), time.monotonic()
+            if self.q:
+                self.start_workers()
             while any(t.is_alive() for t in self.workers):
                 time.sleep(0.5)
                 sp = self.tick()
@@ -1606,28 +1823,9 @@ class Downloader:
                 # ── 每 0.5 秒给 GUI 一个采样点 ──
                 #   折线图要的是"实时波动", 3 秒粒度太粗 (实测 118 秒只出 21 个点,
                 #   曲线全是折角)。这里与 CLI 的 3 秒显示节奏解耦, 各走各的。
-                if _hooks()["progress"] is not None:
-                    now_t = time.monotonic()
-                    dtl = max(0.001, now_t - self._tick_prev)
-                    self._tick_prev = now_t
-                    w2 = self.bm_bytes()
-                    el2 = max(0, (self.paused_at or now_t) - self.t0 - self.pause_time)
-                    with self.ilock:
-                        infl2 = self.inflight
-                    emit("progress", {
-                        "pct": w2 / self.size * 100,
-                        "speed": (sp or 0.0) / MB,
-                        "avg": ((w2 - resumed) / el2 / MB) if el2 > 0 else 0.0,
-                        "peak": max(peak, sp or 0) / MB,
-                        "done": w2, "total": self.size,
-                        "elapsed": el2,
-                        "eta": ((self.size - w2) / sp) if sp and sp > 0 else 0.0,
-                        "conns": self.nconn,
-                        "active": sum(1 for t in self.workers if t.is_alive()),
-                        "queue": len(self.q), "inflight": infl2,
-                        "retries": self.retries, "paused": self.paused.is_set(),
-                        "lines": self._line_speeds(dtl),
-                    })
+                self.report_progress(sp, peak, resumed)
+                if self.adaptive:
+                    self.adaptive.poll(self)
 
                 if time.monotonic() - last >= 3.0:
                     cur = statistics.mean(win) if win else 0
@@ -1657,7 +1855,7 @@ class Downloader:
                                 and peak > 20 * MB and cur < peak * 0.5
                                 and (self.size - db) > 32 * MB
                                 and now_m - self.t0 > 20)
-                    if (degraded and lost and not self.q
+                    if (not self.adaptive and degraded and lost and not self.q
                             and self.reshards < 1 and now_m - self.last_reshard > 15):
                         with self.hlock:
                             cands = sorted(self.holding.items(),
@@ -1690,7 +1888,7 @@ class Downloader:
                     pct = db / self.size * 100
                     eta = (self.size - db) / cur if cur > 0 else 0
                     el = time.monotonic() - self.t0
-                    alive = sum(1 for t in self.workers if t.is_alive())
+                    active = self.active_connections()
 
                     # 旧的 3 秒进度包已移除 —— 采样已提前到每 0.5 秒一次
                     if TTY:
@@ -1699,13 +1897,13 @@ class Downloader:
                         _safe_write("\r  [%s] %5.1f%% %7.2f MB/s  已用 %s  剩余 %s  "
                                     "连接 %3d 队列 %3d 在途 %3d 重试 %d   "
                                     % (bar, pct, cur / MB, hms(el), hms(eta),
-                                       alive, len(self.q), self.inflight, self.retries))
+                                       active, len(self.q), self.inflight, self.retries))
                     elif pct >= self._next_log:
                         # 输出被重定向到文件 / 跑在 CI 里: 不要用 \r 刷屏,
                         # 改成每 10% 打一行, 日志可读且可 grep
                         self._next_log = (int(pct / 10) + 1) * 10
-                        log("  %5.1f%% | %7.2f MB/s | 已用 %s | 剩余 %s | 连接 %d | 重试 %d"
-                            % (pct, cur / MB, hms(el), hms(eta), alive, self.retries))
+                        log("  %5.1f%% | %7.2f MB/s | 已用 %s | 剩余 %s | 活跃 %d，目标 %d | 重试 %d"
+                            % (pct, cur / MB, hms(el), hms(eta), active, self.nconn, self.retries))
                     if time.monotonic() - saves > 15:
                         self.save_state()
                         saves = time.monotonic()
@@ -1741,6 +1939,10 @@ class Downloader:
             if not self.state_error:
                 log("   已保留断点，重新运行即可补下缺失分片")
             return False
+        if self.adaptive:
+            if self.adaptive.version != self.adaptive.reported:
+                self.adaptive.apply_switch(self, finished=True)
+            self.report_progress(0, peak, resumed, 0)
         self.last_samples = samples
         return self.verify()
 
@@ -1748,7 +1950,8 @@ class Downloader:
         if os.path.getsize(self.out) != self.size:
             log(c("尺寸校验失败", C_BAD))
             return False
-        el = time.monotonic() - self.t0 - self.pause_time
+        end_time = self.last_write if self.adaptive and self.last_write else time.monotonic()
+        el = end_time - self.t0 - self.pause_time
         if TTY:
             _safe_write("\n")
         log(c("分片传输完成", C_OK))
@@ -2279,6 +2482,7 @@ def _prepare_output(a, task, info, out, size):
     if not same_size:
         ok, free = check_space(out, size)
         if not ok:
+            task.result["error"] = "下载目录空间不足，剩余 %s，需要 %s" % (human(free), human(size * 1.03))
             log(c("❌ 空间不足，剩余 %s，需要 %s（含余量）" %
                   (human(free), human(size * 1.03)), C_BAD))
             return 1
@@ -2318,6 +2522,58 @@ def run_flow(a, hooks=None, result=None):
             release_lock(task.lock)
 
 
+def _probe_all(mirrors, parallel, metadata_only=False):
+    if not parallel:
+        for m in mirrors:
+            if cancelled():
+                break
+            yield m, probe(m)
+        return
+    # 桌面下载只请求 2 字节核对分段支持和总长。独立测速模式继续采样首段。
+    import queue
+    pending = queue.Queue()
+    results = queue.Queue()
+    for m in mirrors:
+        pending.put(m)
+
+    def worker():
+        while not cancelled():
+            try:
+                m = pending.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                item = probe(m, metadata_only=True) if metadata_only else probe(m)
+            except Exception as exc:
+                item = {"ok": False, "err": str(exc)}
+            results.put((m, item))
+
+    threads = [_thread(worker) for _ in range(min(5, len(mirrors)))]
+    for thread in threads:
+        thread.start()
+    try:
+        while any(t.is_alive() for t in threads) or not results.empty():
+            try:
+                pair = results.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if not cancelled():
+                yield pair
+    finally:
+        for thread in threads:
+            thread.join()
+
+
+def _agreed_size(sizes):
+    """跨线路核对文件长度。判定不依赖哪个服务器最先响应。"""
+    from collections import Counter as Counts
+    counts = Counts(sizes)
+    if not counts:
+        return 0
+    size, count = counts.most_common(1)[0]
+    return size if count * 2 > sum(counts.values()) else 0
+
+
 def _execute(a, task):
     def bail():
         log(c("任务已取消", C_WARN))
@@ -2336,7 +2592,17 @@ def _execute(a, task):
     except ValueError as exc:
         log(c("❌ %s" % exc, C_BAD))
         return 2
-    mirrors = expand_mirrors(info, a.add_host, a.include_dead)
+    catalog_urls = getattr(a, "catalog_urls", None)
+    mirrors = (listed_mirrors(catalog_urls, info["file"]) if catalog_urls is not None
+               else expand_mirrors(info, a.add_host, a.include_dead))
+    if getattr(a, "system_proxy", False):
+        from urllib.request import getproxies, proxy_bypass
+        proxies = getproxies()
+        proxy_url = proxies.get("https") or proxies.get("http")
+        for m in mirrors:
+            m["proxy"] = (parse_proxy(proxy_url) if proxy_url and not proxy_bypass(m["host"])
+                          else None)
+        task.proxy = next((m["proxy"] for m in mirrors if m["proxy"]), None)
     print()
     log("小米 ROM 下载加速器  %s" % BYLINE)
     log("  版本目录 : %s" % info["version"])
@@ -2378,6 +2644,10 @@ def _execute(a, task):
         if lerr:
             log(c("❌ %s" % lerr, C_BAD))
             return 1
+    if (not a.probe and getattr(a, "protect_existing", False) and os.path.exists(out)
+            and not os.path.isfile(state_path(out))):
+        task.result.update(mode="verify_only", out=out)
+        return _verify_existing(out, a.md5 or embedded_hash(info["file"]), task.result)
     if not a.probe and a.save_as and os.path.exists(out):
         log(c("❌ 副本路径已被占用，请重试", C_BAD))
         return 1
@@ -2393,13 +2663,11 @@ def _execute(a, task):
     def m_emit():
         emit("measure", measure)
 
-    for m in mirrors:
+    adaptive = catalog_urls is not None and not a.probe
+    for m, r in _probe_all(mirrors, catalog_urls is not None, metadata_only=adaptive):
         if cancelled():
             return bail()
-        r = probe(m)
-        if cancelled():
-            return bail()
-        if r["ok"] and (r["size"] <= 0 or (size and r["size"] != size)):
+        if r["ok"] and (r["size"] <= 0 or (catalog_urls is None and size and r["size"] != size)):
             r.update(ok=False, err="文件大小不一致，已排除该镜像")
         q = m.get("quality", "?")
         measure["probe"].append({
@@ -2421,7 +2689,7 @@ def _execute(a, task):
                    r["ttfb_ms"], r["server"]))
             if not size:
                 size = r["size"]
-                if not a.probe:
+                if not a.probe and catalog_urls is None:
                     rc = _prepare_output(a, task, info, out, size)
                     if rc is not None:
                         return rc
@@ -2430,7 +2698,21 @@ def _execute(a, task):
                 % (m["tag"], c(q, C_WARN), c("不可用", C_BAD), r.get("err", "?")))
             if m.get("note"):
                 log("           %s" % c(m["note"], C_DIM))
+    if cancelled():
+        return bail()
+    if catalog_urls is not None and alive:
+        size = _agreed_size(r["size"] for m, r in alive)
+        for row in measure["probe"]:
+            if row["ok"] and row["size"] != size:
+                row.update(ok=False, err="不同线路的文件长度不一致")
+        alive = [(m, r) for m, r in alive if r["size"] == size]
+        m_emit()
+        if not size:
+            log(c("各线路报告的文件长度存在冲突，请刷新后重试", C_BAD))
+            task.result["error"] = "各线路报告的文件长度存在冲突，请刷新后重试"
+            return 1
     if not alive:
+        task.result["error"] = "所有下载线路均不可用，请稍后重试"
         log(c("所有节点均不可用", C_BAD))
         return 1
 
@@ -2462,35 +2744,67 @@ def _execute(a, task):
 
     measure["size"] = size
     budget = min(a.conns, cap_conns) if a.conns else max_conns
-    selection = _select_connections(a, alive, size, budget, measure, m_emit)
-    if selection is None or cancelled():
-        return bail()
-    best_m, best_n = selection
-    if a.probe:
-        log("测速完成")
-        return 0
-
-    # 多线路同时传输与追加备用线路共用连接预算。
-    candidates = [m for m, _ in alive if m is not best_m]
-    if a.multi and candidates:
-        rates = {v["tag"]: v["MBps"] for v in measure["baseline"]}
-        lines = [best_m] + [m for m in candidates
-                            if rates.get(m["tag"], 0) > 0
-                            and rates[m["tag"]] >= rates.get(best_m["tag"], 0) * 0.2]
-        plan = [lines[i % len(lines)] for i in range(best_n)]
-        alt = []
+    strategy = None
+    if adaptive:
+        from adaptive import AdaptivePlan
+        pool = getattr(a, "transfer_pool", None)
+        if pool:
+            # 同一目录的预分配依次完成，再检查下一个包的实际剩余空间。
+            with pool.storage_lock:
+                if cancelled():
+                    return bail()
+                rc = _prepare_output(a, task, info, out, size)
+                if task.prealloc is not None:
+                    task.prealloc.join()
+        else:
+            rc = _prepare_output(a, task, info, out, size)
+        if rc is not None:
+            return rc
+        strategy = AdaptivePlan(alive, a.md5 or embedded_hash(info["file"]), measure, m_emit, task.result)
+        plan, alt = [strategy.primary] * min(4, budget), []
     else:
-        plan = [best_m] * best_n
-        alt = [] if a.no_failover or a.single else candidates
-    log("下载计划 %d 个连接，使用 %s" %
-        (len(plan), ", ".join(dict.fromkeys(m["tag"] for m in plan))))
+        selection = _select_connections(a, alive, size, budget, measure, m_emit)
+        if selection is None or cancelled():
+            return bail()
+        best_m, best_n = selection
+        if a.probe:
+            log("测速完成")
+            return 0
+        candidates = [m for m, _ in alive if m is not best_m]
+        if a.multi and candidates:
+            rates = {v["tag"]: v["MBps"] for v in measure["baseline"]}
+            lines = [best_m] + [m for m in candidates
+                                if rates.get(m["tag"], 0) > 0
+                                and rates[m["tag"]] >= rates.get(best_m["tag"], 0) * 0.2]
+            plan = [lines[i % len(lines)] for i in range(best_n)]
+            alt = []
+        else:
+            plan = [best_m] * best_n
+            alt = [] if a.no_failover or a.single else candidates
+        log("下载计划 %d 个连接，使用 %s" %
+            (len(plan), ", ".join(dict.fromkeys(m["tag"] for m in plan))))
     limiter = RateLimiter(a.limit * MB) if a.limit > 0 else None
     d = Downloader(plan, info["path"], out, size, chunk=min(a.chunk_mb, hint_chunk) * MB,
                    alt=alt, prealloc=task.prealloc, limiter=limiter,
                    no_prealloc=a.no_prealloc, max_conns=budget)
+    if strategy and limiter:
+        # 未使用带宽最多积攒 0.1 秒，降低慢请求结束后的集中突发。
+        limiter.capacity = max(1, limiter.rate / 10)
+    d.adaptive = strategy
     emit("attach", d)
-    stage("download", "下载", 3)
-    if not d.run():
+    if not strategy:
+        stage("download", "下载", 3)
+    pool = getattr(a, "transfer_pool", None) if strategy else None
+    if pool:
+        d.group = a.transfer_group or id(d)
+        strategy.pool = pool
+        strategy.disk_cap = cap_conns
+    try:
+        completed = d.run()
+    finally:
+        if pool:
+            pool.leave(d)
+    if not completed:
         task.result.update(resumable=not d.state_error and os.path.isfile(state_path(out)))
         return bail() if cancelled() or (d.stop.is_set() and not d.fatal) else 1
 
@@ -2513,6 +2827,19 @@ def _execute(a, task):
 def _select_connections(a, alive, size, max_conns, measure, m_emit):
     cache = load_tune()
     stage("tune", "并发调优", 2)
+    if getattr(a, "catalog_urls", None):
+        rates = {m["tag"]: r["stall_rate"] / MB for m, r in alive}
+        best, _ = max(alive, key=lambda pair: (rates[pair[0]["tag"]], -pair[1]["ttfb_ms"]))
+        rate = rates[best["tag"]]
+        # 先按首段有效吞吐选线路。连接数同时受用户限速、磁盘和文件大小约束。
+        slots = min(16, max_conns, max(1, size // (4 * MB)))
+        if a.limit:
+            slots = min(slots, max(1, int(a.limit / max(rate, 0.01)) + 1))
+        measure["baseline"] = [dict(tag=k, nconn=1, MBps=round(v, 3)) for k, v in rates.items()]
+        measure["chosen"] = dict(tag=best["tag"], conns=slots, MBps=round(rate, 3))
+        m_emit()
+        log("已选 %s，首段 %.2f MB/s" % (best["tag"], rate))
+        return best, slots
     base = {}
     for m, r in alive:
         if cancelled():
@@ -2686,7 +3013,9 @@ class MiromEngine(threading.Thread):
     def __init__(self, url, outdir=".", conns=0, limit_mbps=0.0, proxy=None,
                  verify=True, include_dead=False, multi=False, single=False,
                  retune=False, insecure=False, no_lock=False, force=False,
-                 budget=120.0, max_conns=256, probe=False, extra_args=None):
+                 budget=120.0, max_conns=256, probe=False, extra_args=None,
+                 catalog_urls=None, system_proxy=False, protect_existing=False,
+                 transfer_pool=None, transfer_group=None):
         threading.Thread.__init__(self, daemon=True, name="mirom-engine")
         self.result = None
         self._dl = None          # 当前 Downloader, 供 pause/resume/cancel 用
@@ -2734,6 +3063,11 @@ class MiromEngine(threading.Thread):
                              % (sorted(_bad), ", ".join(sorted(_valid))))
         for _k, _v in _extra.items():
             setattr(d, _k, _v)
+        d.catalog_urls = tuple(catalog_urls) if catalog_urls is not None else None
+        d.transfer_group = transfer_group
+        d.transfer_pool = transfer_pool
+        d.system_proxy = system_proxy
+        d.protect_existing = protect_existing
         self.args = d
         self._extra = _extra
 

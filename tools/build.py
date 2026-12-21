@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-一键打包 mirom.exe。
+一键打包 MiRom.exe。
 
 ★ 为什么单独抽成脚本, 而不是把命令写在 .bat 里:
   本地双击打包 和 GitHub Actions 自动打包 用的是【同一套参数】。
@@ -34,13 +34,12 @@ force_utf8()
 
 sys.path.insert(0, ROOT)
 from mirom import VERSION
+from launcher import check_bundle
+from pathlib import Path
 
-# 排掉用不到的 Qt 模块 —— 不排的话 dist 会从 156MB 涨到 600MB+。
-# ⚠ 绝对不要排 PySide6.QtOpenGL / QtOpenGLWidgets: pyqtgraph 的 PlotCurveItem
-#   会 import 它, 排掉之后 EXE 一启动就 ModuleNotFoundError (实测踩过)。
+# 3.0 需要 WebEngine、WebChannel 和对应的 Qt 运行资源。
 EXCLUDES = [
-    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
-    "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets", "PySide6.QtQuick3D",
+    "PySide6.QtWebEngineQuick", "PySide6.QtQuick3D",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.Qt3DAnimation",
     "PySide6.Qt3DExtras", "PySide6.Qt3DInput", "PySide6.Qt3DLogic",
     "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "PySide6.QtCharts",
@@ -49,7 +48,7 @@ EXCLUDES = [
     "PySide6.QtTest", "PySide6.QtDesigner", "PySide6.QtHelp",
     "PySide6.QtRemoteObjects", "PySide6.QtScxml", "PySide6.QtSensors",
     "PySide6.QtSpatialAudio", "PySide6.QtStateMachine", "PySide6.QtTextToSpeech",
-    "PySide6.QtWebChannel", "PySide6.QtWebSockets", "PySide6.QtPdf",
+    "PySide6.QtWebSockets", "PySide6.QtPdf",
     "PySide6.QtPdfWidgets",
     "tkinter", "matplotlib", "PIL", "scipy", "pandas", "numpy.f2py",
 ]
@@ -69,7 +68,7 @@ def main():
     t0 = time.time()
 
     print("=" * 62)
-    print("  打包 mirom.exe  v%s  by poposjj" % VERSION)
+    print("  打包 MiRom.exe  v%s  by poposjj" % VERSION)
     print("=" * 62)
 
     # 1) 图标
@@ -92,15 +91,14 @@ def main():
     # 3) PyInstaller
     print("\n[3/4] PyInstaller 打包中 (约 1-3 分钟)...")
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-           "--onedir", "--windowed", "--name", "mirom",
+           "--onedir", "--windowed", "--name", "MiRom",
            "--icon", os.path.join("assets", "logo.ico"),
            "--version-file", os.path.join("tools", "version_info.txt"),
            "--add-data", "assets;assets",
-           "--hidden-import", "vdesk",
-           "--collect-submodules", "qfluentwidgets"]
+           "--add-data", "web;web"]
     for e in EXCLUDES:
         cmd += ["--exclude-module", e]
-    cmd.append("mirom_gui.py")
+    cmd.append("launcher.py")
 
     r = subprocess.run(cmd, cwd=ROOT)
     if r.returncode != 0:
@@ -108,7 +106,7 @@ def main():
 
     # 4) 随包文件 + 验收
     print("\n[4/4] 收尾...")
-    dist = os.path.join(ROOT, "dist", "mirom")
+    dist = os.path.join(ROOT, "dist", "MiRom")
     doc = os.path.join(ROOT, "docs", "使用说明.txt")
     if os.path.exists(doc):
         shutil.copy2(doc, os.path.join(dist, "使用说明.txt"))
@@ -119,9 +117,9 @@ def main():
         print("  LICENSE.txt   OK")
 
     # 自检: 少一层校验的话, 界面会静默退化成"没有图标", 极难发现
-    exe = os.path.join(dist, "mirom.exe")
+    exe = os.path.join(dist, "MiRom.exe")
     if not os.path.exists(exe):
-        raise SystemExit("没有生成 mirom.exe")
+        raise SystemExit("没有生成 MiRom.exe")
     icon_ok = any(os.path.exists(os.path.join(dist, sub, "assets", "logo.ico"))
                   for sub in ("", "_internal"))
     if not icon_ok:
@@ -142,13 +140,21 @@ def main():
         os.path.getsize(os.path.join(dp, f))
         for dp, _d, fs in os.walk(dist) for f in fs) / 1048576.0))
 
+    check_bundle(Path(dist) / "_internal")
+
     # 先运行冻结后的程序。只看资源和 PE 属性无法发现缺失的运行时依赖。
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", TEMP=tmp, TMP=tmp,
                    HOME=tmp, USERPROFILE=tmp)
         shot = os.path.join(tmp, "smoke.png")
         for args_check in (["--selftest"], ["--shot", shot]):
-            subprocess.run([exe, *args_check], cwd=dist, env=env, timeout=90, check=True)
+            try:
+                subprocess.run([exe, *args_check], cwd=dist, env=env, timeout=90, check=True)
+            except subprocess.CalledProcessError:
+                report = Path(tmp, "mirom-startup.log")
+                if report.is_file():
+                    print(report.read_text(encoding="utf-8"))
+                raise
         if not os.path.isfile(shot) or os.path.getsize(shot) < 1024:
             raise SystemExit("打包后的界面未能渲染")
         print("  EXE 自检与离屏渲染通过")
@@ -160,7 +166,7 @@ def main():
             for dp, _d, fs in os.walk(dist):
                 for f in fs:
                     fp = os.path.join(dp, f)
-                    zf.write(fp, os.path.join("mirom", os.path.relpath(fp, dist)))
+                    zf.write(fp, os.path.join("MiRom", os.path.relpath(fp, dist)))
         print("  zip          %s (%.1f MB)" % (z, os.path.getsize(z) / 1048576.0))
 
     print("\n" + "=" * 62)

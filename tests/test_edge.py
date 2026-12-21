@@ -806,10 +806,12 @@ except Exception as e:
 #   看起来就像"卡死了", 实测在开发中因此白等过两次几百秒的超时。
 #   现在两个入口都认这组无界面参数, 这里守住这个契约。
 _gui = os.path.join(os.path.dirname(_here), "mirom_gui.py")
-for flag, want in (("--version", "mirom"), ("--selftest", "PASS")):
+for flag in ("--version", "--selftest"):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     for entry, label in ((_engine, "mirom.py"), (_gui, "mirom_gui.py")):
+        brand = "MiRom" if entry == _gui else "mirom"
+        want = f"{brand} {M.VERSION}" if flag == "--version" else "PASS"
         try:
             t0 = time.time()
             r = subprocess.run([sys.executable, "-u", entry, flag],

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-从 assets/logo_src.webp 生成全套图标资源。
+从 assets/logo_bear.png 生成全套图标资源。
 
 用法:  python make_logo.py
 
@@ -30,7 +30,7 @@ from _console import force_utf8      # noqa: E402
 force_utf8()
 
 if __name__ == "__main__" and "--help" in sys.argv:
-    print("生成 mirom 应用图标")
+    print("生成 MiRom 应用图标")
     sys.exit(0)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -43,7 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #   原来写 HERE/assets 在整理目录之后会找不到源图。
 ROOT = os.path.dirname(HERE)
 ASSETS = os.path.join(ROOT, "assets")
-SRC = os.path.join(ASSETS, "logo_src.webp")
+SRC = os.path.join(ASSETS, "logo_bear.png")
 
 # 判定"这算背景白吗"。真实背景是纯白 (255,255,255); logo 边缘有抗锯齿的
 # 过渡像素, 阈值放宽一点才能把毛边一起收干净, 否则成品边上会留一圈白霜。
@@ -71,11 +71,7 @@ def load_and_cut(src=SRC):
     """
     读源图并返回 ARGB32 图像。
 
-    ★ 实测结论: 这张源图【本身就已经是带抗锯齿的透明底】——
-      四角 alpha=0, 边缘 1.6% 是半透明过渡像素, 41% 全透明 / 57% 全不透明。
-      所以不需要抠背景。但代码保留泛洪分支: 万一将来换成白底图, 它必须能处理,
-      而且绝不能退化成"白色一律变透明" —— 那样 logo 里的白色「mi」会被一起抠掉,
-      只剩一个橙色圆角块 (这是最容易踩的坑, 见下面的注释)。
+    从透明 PNG 生成 EXE、窗口和导航栏使用的图标资源，保留白熊与图标的白色边框。
     """
     img = QImage(src)
     if img.isNull():
