@@ -17,7 +17,7 @@ import mirom as M
 import vendors
 import feeds
 from transfers import TransferPool
-from catalog import Catalog, INDEX, read_json, save_json
+from catalog import Catalog, INDEX, SITE, read_json, save_json
 from PySide6.QtCore import QFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QFileDialog
@@ -28,6 +28,34 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 SYNC_MS = 30 * 60 * 1000
+CONTACT_QQ = "2170209550"
+DISPLAY_VERSION = M.VERSION + (f" Beta {M.BETA_NUMBER}" if M.BETA_NUMBER else "")
+
+# 只给界面发送分组和名称。由本地配置决定系统浏览器可打开的站点。
+REFERENCES = {
+    "小米 / REDMI / POCO": {
+        "XiaomiROM": SITE + INDEX,
+    },
+    "一加 / OPPO / 真我": {
+        "欧加真 ROM": vendors.YUN + vendors.PLUS["oneplus"] + "/",
+        "oplusrom": "https://github.com/chlink2025/oplusrom",
+        "Realme Firmware": feeds.STOCK,
+    },
+    "vivo / iQOO": {
+        "vivo 官网": "https://www.vivo.com/in/support/system-update",
+        "iQOO 官网": "https://www.iqoo.com/in/support/system-update",
+        "vivo OTA": feeds.VIVO,
+        "Vivo Firmware": "https://" + vendors.ARCHIVE["vivo"] + "/",
+    },
+    "华为 / 荣耀": {
+        "鸿蒙组件清单": feeds.HUAWEI.replace("gist.githubusercontent.com", "gist.github.com").removesuffix("/raw"),
+        "荣耀 CDN 清单示例": feeds.manifest("857238"),
+        "Huawei Stock ROM": "https://" + vendors.ARCHIVE["huawei"] + "/",
+    },
+}
+
+
+WINDOW_TITLE = f"白熊下载器  {DISPLAY_VERSION}  ·  作者QQ:{CONTACT_QQ}(周六、日上线)"
 
 
 class Assets(BaseHTTPRequestHandler):
@@ -126,10 +154,11 @@ class Download:
     paused: bool = False
     small: bool = False
     direct_cloud: bool = False
+    size: int = 0
 
     def info(self):
         return dict(id=self.id, row=self.row, page=self.page, title=self.title, folder=self.folder,
-                    group=self.group, position=self.position)
+                    group=self.group, position=self.position, size=self.size)
 
 
 def load_history(path):
@@ -262,7 +291,8 @@ class Bridge(QObject):
             self.source_pages[source] = set(pages)
             self.pages.update(pages)
             self.supplements.update({r["page"]:r.get("also",[]) for m in data for r in m["regions"]})
-            self.labels.update({r["page"]: m["name"] + (" · " + r["name"] if source not in vendors.PLUS else "")
+            self.labels.update({r["page"]: m["name"] + (" · " + r["name"] if source not in vendors.PLUS
+                                                        and r["name"] != "按型号查看" else "")
                                 for m in data for r in m["regions"]})
             if source == (self.brand if self.brand in vendors.SOURCES else "xiaomi"):
                 self.post("index", devices=data, path=path, brand=self.brand,
@@ -342,7 +372,7 @@ class Bridge(QObject):
                     row, page, title = old["row"], old["page"], old["title"]
             if not row or row.get("external") or not title or row["file"].casefold() in allocated:
                 continue
-            if row.get("region") and not item.get("retry"):
+            if row.get("region") and not item.get("retry") and not title.endswith(" · " + row["region"]):
                 title += " · " + row["region"]
             direct_cloud = bool(row.get("drive") and item.get("directCloud")==row["drive"])
             if row.get("drive") and not direct_cloud and item.get("archiveConfirmed")!=row["drive"]:
@@ -437,7 +467,7 @@ class Bridge(QObject):
             except (KeyError, TypeError, ValueError, RuntimeError, OSError, IndexError) as exc:
                 self.finish(job, dict(error=str(exc)[:180] or "没有可用线路"))
         elif kind == "meta":
-            size = data.get("size", 0)
+            job.size = size = data.get("size", 0)
             self.post("meta", id=key, size=size)
             # 24 MiB 的单文件最多需要 6 个连接，5 个小文件仍在 32 连接预算内。
             job.small = not self.prefs["limit"] and data.get("disk_type") == "ssd" and 0 < size <= 24 * M.MB
@@ -525,13 +555,22 @@ class Bridge(QObject):
         action = msg["action"]
         page = msg.get("page", "")
         if action == "ready":
-            self.post("init", prefs=self.prefs, version=M.VERSION, history=self.history, countries=vendors.REGIONS)
+            self.post("init", prefs=self.prefs, version=M.VERSION, displayVersion=DISPLAY_VERSION,
+                      history=self.history, countries=vendors.REGIONS, contactQQ=CONTACT_QQ,
+                      references={group: list(sites) for group, sites in REFERENCES.items()})
             self.request_index(True)
             if not self.snapshot:
                 self.timer.start()
         elif action == "brand" and msg.get("brand") in vendors.BRANDS:
             self.brand = msg["brand"]
             self.request_index(True)
+        elif action == "reference":
+            url = REFERENCES.get(msg.get("group"), {}).get(msg.get("site"))
+            if not url or not QDesktopServices.openUrl(QUrl(url)):
+                raise ValueError("无法打开引用站点")
+        elif action == "copyQQ":
+            QApplication.clipboard().setText(CONTACT_QQ)
+            self.post("notice", message="已复制作者 QQ 号")
         elif action in ("source","backup"):
             record = self.records.get(page, {}).get(msg.get("file"))
             if not record or page not in self.pages or not page.startswith("@"):
@@ -616,7 +655,7 @@ class Bridge(QObject):
 class Window(QMainWindow):
     def __init__(self, data, snapshot=False):
         super().__init__()
-        self.setWindowTitle(f"白熊下载器  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)")
+        self.setWindowTitle(WINDOW_TITLE)
         self.setWindowIcon(QIcon(str(ROOT / "assets/logo.ico")))
         self.resize(1240, 810)
         self.setMinimumSize(900, 570)
@@ -682,7 +721,7 @@ def main():
     app = QApplication([sys.argv[0]])
     # 保留旧的本机配置目录，升级后继续读取设置、收藏和断点记录。
     app.setApplicationName("MiRom")
-    app.setApplicationDisplayName("白熊下载器")
+    app.setApplicationDisplayName(WINDOW_TITLE)
     with contextlib.ExitStack() as stack:
         data = (Path(stack.enter_context(tempfile.TemporaryDirectory())) if args.shot else
                 Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)))

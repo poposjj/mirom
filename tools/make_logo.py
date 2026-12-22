@@ -7,7 +7,7 @@ from _console import force_utf8
 force_utf8()
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage,QPainter,QGuiApplication,QFontDatabase
+from PySide6.QtGui import QImage,QPainter,QGuiApplication
 from PySide6.QtSvg import QSvgRenderer
 
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
@@ -15,12 +15,9 @@ SRC = os.path.join(ASSETS,"whitebear.svg")
 
 
 def render_logo():
-    font = os.path.join(os.path.dirname(ASSETS),"web","fonts","inter-frozen-medium.otf")
-    if QFontDatabase.addApplicationFont(font)<0:
-        raise ValueError("无法载入图标字体")
     renderer = QSvgRenderer(SRC)
     if not renderer.isValid():
-        raise ValueError("无法加载品牌图标")
+        raise ValueError("无法加载应用图标")
     image = QImage(2048,2048,QImage.Format_ARGB32_Premultiplied)
     image.fill(Qt.transparent)
     painter = QPainter(image)
@@ -74,7 +71,6 @@ def main():
     img = render_logo()
 
     made = []
-    # 小尺寸用稍大的留白, 否则在 16px 下圆角会贴边显得很挤
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
         out = os.path.join(ASSETS, "logo_%d.png" % size)
         # ★ 先写临时文件再原子替换。

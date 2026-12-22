@@ -89,7 +89,29 @@ footer{color:var(--gray);font-size:12px;height:50px;flex:none}footer .icon{width
 .single{padding:36px 5vw;display:block}.single section{max-width:860px;margin:0 auto}
 .box{padding:24px;margin:20px 0}.box .row{flex-wrap:wrap}.box p,.explain{font-size:13px;color:#616b7e}
 .empty{color:var(--gray);padding:42px 16px;text-align:center}.empty h2{color:var(--ink);margin:12px 0 0}.empty>i{width:34px;height:34px;color:var(--accent)}.empty .primary{margin-top:22px}
-#noTask{padding:70px 12px}.about{margin-top:52px;color:var(--gray);font-size:12px}
+#noTask{padding:70px 12px}.about{margin-top:18px;color:var(--gray);font-size:12px;text-align:center}
+#disclosure{padding-bottom:20px}
+#disclosure p{line-height:1.75;margin-top:6px;user-select:text}
+#references,#contact{border-top:1px solid var(--line)}
+#references{margin-top:18px}
+#references summary{padding:17px 0;color:var(--gray);font-size:13px;list-style:none}
+#references summary:hover,#references button:hover{color:var(--accent)}
+#references summary i:last-child{transition:transform .15s}
+#references[open] summary i:last-child{transform:rotate(90deg)}
+#disclosure b{font-size:15px;color:var(--ink)}
+#siteList{display:grid;grid-template-columns:auto 1fr;gap:12px 24px;margin:0 0 10px 33px;font-size:13px}
+#siteList dt{color:#606a7c;padding:4px 0}
+#siteList dd{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+#siteList button{background:#f3f6fa;color:#365476;border-radius:7px;gap:4px;padding:4px 9px}
+#siteList button::after{content:'↗';font-size:12px}
+#siteList button:hover{background:var(--wash)}
+#references p{margin:0 0 16px 33px;font-size:12px}
+#contact{padding-top:18px}
+#contact>i{align-self:flex-start;margin-top:2px}
+#contact span{font-size:13px;margin-left:16px;color:#606a7c;user-select:text}
+#contact strong{color:var(--ink);letter-spacing:.3px}
+#contact p{font-size:12px}
+#contact button i{width:16px;height:16px}
 #track{height:7px;border-radius:5px;background:#eef0f4;margin:22px 0 12px;overflow:hidden}#fill{height:100%;background:var(--orange);transition:width .3s;width:0}
 #taskTitle{overflow-wrap:anywhere}#taskStatus{color:#a94212;font-weight:600}#pct,#speed{font-size:17px}
 #filename,#path,pre{user-select:text}#path{font-size:14px;margin:14px 0 8px}

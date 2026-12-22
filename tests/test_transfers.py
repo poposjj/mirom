@@ -48,6 +48,17 @@ class BudgetTests(unittest.TestCase):
         group.join(jobs[0], 2, 8)
         self.assertEqual(group.budget(jobs[1]), (6, 2))
 
+    def test_archive_and_direct_budgets(self):
+        pool = TransferPool(0)
+        cloud, direct = Client("cloud"), Client("direct")
+        pool.join(cloud, 2, 256)
+        pool.join(direct, 32, 256)
+        for group in ("direct", "cloud"):
+            direct.group = group
+            self.assertEqual([pool.budget(c)[0] for c in (cloud, direct)], [2, 30])
+        cloud.paused.set()
+        self.assertEqual(pool.budget(direct), (32, 1))
+
     def test_five_independent_budgets(self):
         pool = TransferPool(0)
         clients = [Client(i) for i in range(5)]
@@ -155,6 +166,7 @@ class DesktopTests(unittest.TestCase):
         self.bad = set()
         self.reject = set()
         self.delay = 0
+        self.slow_cloud = False
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -189,7 +201,12 @@ class DesktopTests(unittest.TestCase):
                 self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
                 self.end_headers()
                 owner.requests.append((filename, tag, start, end))
-                self.wfile.write(data[start:end+1])
+                if tag == "archive" and owner.slow_cloud and end > 1:
+                    for offset in range(start, end+1, 128*1024):
+                        self.wfile.write(data[offset:min(end+1, offset+128*1024)])
+                        time.sleep(.09)
+                else:
+                    self.wfile.write(data[start:end+1])
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -577,6 +594,55 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(self.js("$('brandDialog').getBoundingClientRect().right<=innerWidth && $('brandDialog').scrollHeight<innerHeight"))
         self.assertTrue(self.js(centered))
         self.shot("v4-min")
+
+    def test_huawei_and_xiaomi_separate(self):
+        """网盘较慢时，两个单击任务的进度、实测长度和线路仍应独立。"""
+        self.slow_cloud = True
+        fid, name = "h"*22, "Huawei_1.0.0.29.zip"
+        self.cloud_files = {fid: name}
+        payload = b"PK"+b"a"*(12*M.MB-2)
+        self.data = {**self.data, name:(payload, hashlib.md5(payload).hexdigest())}
+        page = "@huawei/archive/huawei-y9"
+        def catalog(key, filename="", fresh=False):
+            if key == "@huawei":
+                data = [dict(name="华为 Y9", code="huawei:y9", display="第三方存档",
+                             regions=[dict(name="按型号查看", page=page)])]
+            elif key == page:
+                data = (dict(urls=[feeds.drive_url(fid)], drive=fid) if filename else
+                        [dict(file=name, page=page, brand="huawei", version="1.0.0.29",
+                              region="未标地区", android="", kind="archive", drive=fid,
+                              channel="存档", date="—", size="2 GB")])
+            else:
+                return self.catalog(key, filename, fresh)
+            return dict(data=data, time=int(time.time()))
+
+        self.w.bridge.store.get = catalog
+        self.js("switchBrand('huawei')")
+        self.wait("rows[0]?.drive")
+        started = time.monotonic()
+        with patch.object(feeds, "resolve_public", side_effect=lambda url, name: url):
+            self.click_individual(0)
+            self.js("switchBrand('xiaomi')")
+            self.wait("rows.length && !rows[0].drive")
+            self.click_individual(0)
+            self.js("showTab('downloads')")
+            self.wait("groups.size===2 && all('.qItem').length===2 && activeJobs().every(j=>j.progress?.done>0 && j.winner)")
+            self.assertTrue(self.js("activeJobs().every(j=>j.progress.total===j.size && summary([j]).done===j.progress.done)"))
+            self.assertTrue(self.js("$('sumSpeed').textContent.includes(rate(activeJobs().reduce((n,j)=>n+speedOf(j),0)))"))
+            self.assertTrue(self.js("activeJobs().every(j=>{const b=all('.qItem').find(x=>x.dataset.group===j.group);return b.innerText.includes(bytes(j.size)) && b.innerText.includes(lineTitle(j.winner))})"))
+            self.assertNotIn("按型号查看",self.js("$('jobList').innerText"))
+            self.assertNotIn("2 GB",self.js("$('jobList').innerText"))
+            self.shot("mixed-6")
+            self.wait("activeJobs().length===1 && activeJobs()[0].row.drive")
+            self.wait("!activeJobs().length && past")
+        elapsed = time.monotonic() - started
+        self.assertGreaterEqual(elapsed, 20 / 6 - .1)
+        self.assertEqual((self.folder/name).read_bytes(), payload)
+        xiaomi = self.rows[0]["file"]
+        self.assertEqual((self.folder/xiaomi).read_bytes(), self.data[xiaomi][0])
+        self.assertIn("12.0 MB", self.js("$('jobList').innerText"))
+        self.assertNotIn("2 GB", self.js("$('jobList').innerText"))
+        self.assertEqual(len({j["group"] for j in load_history(self.folder/"downloads.json")}), 2)
 
     def test_public_cloud_and_direct_batch(self):
         self.data = dict(self.data)

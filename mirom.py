@@ -32,6 +32,7 @@ SEED = 16 * MB         # 初始分片大小
 READ = 512 * 1024      # socket 单次读取
 TUNE_CACHE = os.path.join(os.path.expanduser("~"), ".mirom_tune.json")
 VERSION = "4.0.0"
+BETA_NUMBER = 2
 AUTHOR = "poposjj"
 BYLINE = "by %s" % AUTHOR
 

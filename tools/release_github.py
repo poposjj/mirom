@@ -6,7 +6,7 @@
 
 用法:
   set GH_TOKEN=github_pat_xxx
-  python tools/release_github.py --beta     # 打包并发布 v4.0.0-beta.1
+  python tools/release_github.py --beta     # 打包并发布 v4.0.0-beta.2
   python tools/release_github.py --no-upload  # 只压 zip, 不上传
 """
 import hashlib
@@ -28,9 +28,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist", "白熊下载器")
 REPO = "poposjj/mirom"
 sys.path.insert(0, ROOT)
-from mirom import VERSION
+from mirom import BETA_NUMBER, VERSION
 BETA = "--beta" in sys.argv
-TAG = "v" + VERSION + ("-beta.1" if BETA else "")
+TAG = "v" + VERSION + (f"-beta.{BETA_NUMBER}" if BETA else "")
 API = "https://api.github.com"
 
 
@@ -131,7 +131,7 @@ def main():
     try:
         rel = call("POST", "/repos/%s/releases" % REPO, {
             "tag_name": TAG,
-            "name": "白熊下载器 " + VERSION + (" Beta 1" if BETA else ""),
+            "name": "白熊下载器 " + VERSION + (f" Beta {BETA_NUMBER}" if BETA else ""),
             "body": body,
             "draft": False,
             "prerelease": BETA,

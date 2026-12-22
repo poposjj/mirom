@@ -2,6 +2,9 @@
 const $ = id => document.getElementById(id)
 const all = s => [...document.querySelectorAll(s)]
 const symbols = {
+ info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 7.5v.25',
+ chat:'M21 11.5A9.3 8.5 0 0 1 8 19.2L3 21l1.6-4.8A9.2 8.5 0 1 1 21 11.5ZM8 11.5h.2m3.7 0h.2m3.7 0h.2',
+ copy:'M9 8h10q2 0 2 2v9q0 2-2 2H9q-2 0-2-2v-9q0-2 2-2ZM3 15V5q0-2 2-2h10',
  cart:'M2 3h3l3 13h11l3-9H6M10 20a1 1 0 1 1-2 0 1 1 0 1 1 2 0M20 20a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
  stack:'m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',
  heart:'M12 21 3.8 13A5.9 5.9 0 0 1 12 4.7 5.9 5.9 0 0 1 20.2 13Z',
@@ -179,6 +182,25 @@ function updateList(){
  renderVersions()
  $('versions').scrollTop=0
 }
+function showReferences(groups){
+ const list=$('siteList')
+ list.replaceChildren()
+ for(const [group,sites] of Object.entries(groups)){
+   const title=document.createElement('dt')
+   title.textContent=group
+   const links=document.createElement('dd')
+   for(const site of sites){
+     const button=document.createElement('button')
+     button.textContent=site
+     button.title='在系统浏览器中打开 '+site
+     button.onclick=()=>send('reference',{group,site})
+     links.append(button)
+   }
+   list.append(title,links)
+ }
+ $('siteCount').textContent=list.querySelectorAll('button').length+' 个站点'
+}
+$('copyQQ').onclick=()=>send('copyQQ')
 function reflectSettings(){
  const busy=activeJobs().length>0
  for(const id of ['folder','reset','limiter','limit','saveLimit']) $(id).disabled=!!busy
@@ -201,6 +223,7 @@ function submitFiles(entries,batch=false){
 }
 function finishCloud(direct){
  if(!cloudCheck)return
+ if($('toast').textContent==='正在核对网盘下载权限…')$('toast').hidden=true
  const {archives,commit}=cloudCheck
  cloudCheck=null
  for(const item of archives)if(direct.includes(item.drive))item.directCloud=item.drive
@@ -263,7 +286,10 @@ function message(raw){
    countries=e.countries||{}
    initBrands()
    restoreHistory(e.history||[])
-   $('ver').textContent=$('aboutVer').textContent='v'+e.version
+   $('ver').textContent='v'+e.version
+   $('aboutVer').textContent='v'+e.displayVersion
+   $('contactQQ').textContent=e.contactQQ
+   showReferences(e.references)
    reflectSettings();break
  case 'preferences':
    prefs=e.prefs;reflectSettings();renderDevices();break

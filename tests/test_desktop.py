@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--disable-gpu"
 from PySide6.QtWidgets import QApplication
-from desktop import Window, downloads_dir
+from desktop import Window, downloads_dir, REFERENCES, QDesktopServices
 from catalog import INDEX, Catalog
 import mirom as M
 
@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         with patch.object(M, "http_connect", connection), patch.object(M, "detect_disk",
                                                                        return_value=("ssd", "SSD")):
             wait("document.body.dataset.ready==='yes'")
-            assert w.windowTitle() == f"白熊下载器  {M.VERSION}  ·  作者QQ:2170209550(周六、日上线)"
+            assert w.windowTitle() == f"白熊下载器  {M.VERSION} Beta {M.BETA_NUMBER}  ·  作者QQ:2170209550(周六、日上线)"
             assert w.windowHandle().title() == w.windowTitle()
             print("PASS 桌面窗口标题包含版本号、作者 QQ 和周末上线时间")
             wait("document.fonts.size===3 && Array.from(document.fonts).every(f=>f.status==='loaded')")
@@ -137,6 +137,29 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             assert js("location.hostname") == "127.0.0.1"
             assert js("performance.getEntriesByType('resource').every(x=>x.name.startsWith(location.origin+'/'))")
             assert js("document.querySelectorAll('.route').length") == 3
+            w.resize(900, 570)
+            js("document.querySelector('nav [data-tab=settings]').click()")
+            wait("!$('settings').hidden && $('contactQQ').textContent==='2170209550'")
+            assert js("$('aboutVer').textContent") == f"v{M.VERSION} Beta {M.BETA_NUMBER}"
+            assert js("$('contact').innerText.includes('侵权联系') && !$('contact').innerText.includes('电话')")
+            js("$('references').querySelector('summary').click()")
+            wait("$('references').open && $('settings').scrollWidth===$('settings').clientWidth")
+            links = [url for sites in REFERENCES.values() for url in sites.values()]
+            assert js("all('#siteList button').length") == len(links) >= 11
+            with patch.object(QDesktopServices, "openUrl", return_value=True) as opened:
+                js("all('#siteList button').forEach(b=>b.click())")
+                pump(350)
+                assert [c.args[0].toString() for c in opened.call_args_list] == links
+                js("send('reference',{group:'其他',site:'https://example.org/'})")
+                wait("$('toast').textContent==='无法打开引用站点'")
+                assert opened.call_count == len(links)
+            with patch.object(QApplication, "clipboard") as clipboard:
+                js("$('copyQQ').click()")
+                wait("$('toast').textContent==='已复制作者 QQ 号'")
+                clipboard.return_value.setText.assert_called_once_with("2170209550")
+            assert js("performance.getEntriesByType('resource').every(x=>x.name.startsWith(location.origin+'/'))")
+            print("PASS 最小窗口显示免责声明、引用站点与侵权联系，只能打开列出的来源，复制仅含 QQ")
+            w.resize(970, 650)
             js("document.querySelector('nav [data-tab=donate]').click()")
             wait("!$('donate').hidden && all('.pay-window img').every(i=>i.naturalWidth>0)")
             assert js("all('.pay-label').map(e=>e.innerText).join('|')==='支付宝|微信'")

@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="assets/logo_256.png" width="132" height="132" alt="白熊扒着十个品牌组成的方形图标">
+<img src="assets/logo_256.png" width="132" height="132" alt="白熊趴在手机上，屏幕显示安卓机器人、下载箭头和进度条">
 
 # 白熊下载器
 
-**4.0.0 Beta 1 · Windows 64 位**
+**4.0.0 Beta 2 · Windows 64 位**
 
 在一个窗口里查找手机固件，比较下载线路，批量下载不同品牌的系统包。
 
-[获取 Beta 版](https://github.com/poposjj/mirom/releases/tag/v4.0.0-beta.1)　·　[使用说明](docs/使用说明.txt)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[下载 Beta 2](https://github.com/poposjj/mirom/releases/tag/v4.0.0-beta.2)　·　[使用说明](docs/使用说明.txt)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
 
 </div>
 
@@ -16,16 +16,25 @@
 
 ## 使用
 
-1. 下载发布页里的 `WhiteBear-Downloader-4.0.0-beta.1-win64.zip`，完整解压后双击 `白熊下载器.exe`。请保留同目录的 `_internal` 文件夹。
+1. 下载发布页里的 `WhiteBear-Downloader-4.0.0-beta.2-win64.zip`，完整解压后双击 `白熊下载器.exe`。请保留同目录的 `_internal` 文件夹。
 2. 启动时默认打开小米。点左上角的图标或品牌名切换品牌，按 `Ctrl+K` 搜索机型或代号。右上角可以切换国家或地区。
 3. 核对硬件型号、地区、版本和包类型。点击版本展开文件名和可用线路。单击「下载」立即开始，也可跨品牌勾选多个文件，再点「一键下载」。
 4. 进入「下载」查看分组、速度曲线和任务记录。文件默认保存到系统下载文件夹。代理跟随系统，设置里可以更改保存位置和总限速。
+
+5. 在「设置」底部查看免责声明。展开「引用站点」可按品牌查看 11 个来源入口，点击站点名会打开系统浏览器。侵权反馈可直接复制作者 QQ。
 
 这是原 MiRom 项目的测试版。程序内版本号为 4.0.0，保留原来的设置、收藏和下载记录。建议解压到新目录，避免与旧版的运行文件混用。需要稳定版可访问[正式发布页](https://github.com/poposjj/mirom/releases/latest)。
 
 | 切换品牌 | 选择国家或地区 |
 | --- | --- |
 | ![十个品牌的图标和名称](docs/brands.png) | ![国旗与中文地区名](docs/regions.png) |
+
+<details>
+<summary>查看设置、引用站点与侵权联系</summary>
+
+![设置页面及按品牌分组的引用站点](docs/settings.png)
+
+</details>
 
 ## 各品牌可以下载什么
 
@@ -53,6 +62,12 @@
 </details>
 
 ## 常见问题
+
+**为什么同时下载华为存档和小米固件，速度能差这么多？**
+
+公开网盘同一时间下载一个文件，最多使用两个连接。厂商直链按响应速度、设备和可用分段增加连接。空闲连接可供其他文件使用，每项速度取决于各自的线路。总限速由所有任务共享。界面显示各任务近 3 秒的平均速度之和，刚开始时按实际用时计算，短时读数会有波动。
+
+来源页可能用十进制或取整后的大小。任务列表在取得实际字节数前标注估算值，随后按实测长度显示下载量和总量。进度按字节计算。单个任务的版本号旁显示当前线路，便于区分公开网盘与厂商直链。
 
 **为什么小米已经发布的新机还搜不到？** 请先确认 XiaomiROM 已收录，再点右下角刷新。断网时会显示本地缓存。
 
@@ -165,13 +180,17 @@ python tools/build.py --skip-logo --zip
 ## 免责声明
 
 - 应用内下载使用支持的公开固件直链，保持文件内容原样。仅供检索和下载，未集成刷机功能。
-- 品牌名称和标志用于识别对应设备。白熊下载器 为独立项目。第三方资料请自行核实。
+- 品牌名称和标志用于识别对应设备。白熊下载器为独立项目。第三方资料请自行核实。
 - 刷机存在风险，请自行确认机型与固件匹配。本工具不对刷机后果负责。
 - 请遵守各来源的服务条款与当地法律法规。
+
+**侵权联系**　作者 QQ 2170209550（周六、日上线）。请提供相关页面链接、涉及的内容和权属说明，方便核实处理。
 
 ## License
 
 MIT © 2026 poposjj
+
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
 
 ---
 

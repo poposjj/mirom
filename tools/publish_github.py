@@ -43,7 +43,7 @@ FILES = [
     "LICENSE",
     "README.md",
     "CHANGELOG.md",
-    "docs/brands.png", "docs/cart.png", "docs/regions.png", "docs/honor.png",
+    "docs/brands.png", "docs/cart.png", "docs/regions.png", "docs/honor.png", "docs/settings.png",
     "requirements.txt",
     "mirom.py",
     "mirom_gui.py",

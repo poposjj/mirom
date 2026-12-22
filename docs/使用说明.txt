@@ -1,4 +1,4 @@
-白熊下载器 4.0.0  ·  Windows 64 位
+白熊下载器 4.0.0 Beta 2  ·  Windows 64 位
 
 启动
   将 ZIP 完整解压到新目录，保留 白熊下载器.exe 旁的 _internal 文件夹。
@@ -68,12 +68,23 @@
   点击左侧“捐赠”，左边为支付宝，右边为微信。点击卡片可查看完整原图。
   感谢你使用白熊下载器，也感谢每一位提出建议的朋友。捐赠自愿，所有功能免费。
 
+同时下载多个品牌
+  公开网盘最多使用两个连接，其他任务可用空余连接。总限速由全部任务共用。
+  下载列表显示每项的实际线路。目录标注的大小可能经过取整，取得文件长度后以实测为准。
+
 故障排查
   启动时如提示缺少资源，请重新完整解压。启动日志在 %TEMP%\mirom-startup.log。
   网络错误可稍后刷新重试。打开下载页的任务日志可查看各条线路的返回结果。
   在安装目录运行 白熊下载器.exe --diag 报告.txt 可导出程序自检记录。
 
-作者QQ:2170209550(周六、日上线)
+免责声明与侵权联系
+  本项目独立开发，只提供公开固件的检索和下载，不提供刷机服务。请核对机型、地区、
+  包类型和起始版本，并提前备份数据。在「设置」底部展开「引用站点」可查看固件来源。
+  如有侵权问题，请提供页面链接、相关内容和权属说明。
+  作者QQ:2170209550(周六、日上线)
 项目  https://github.com/poposjj/mirom
-目录  详见软件内各品牌的来源标注。
+目录  见设置页的引用站点和固件库内的来源标注。
 国旗  Twemoji Country Flags，许可见 _internal/web/fonts/flags-LICENSE.md
+
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.
+https://creativecommons.org/licenses/by/3.0/

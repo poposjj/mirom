@@ -160,7 +160,9 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号格式错误" }
           $tag = "v$version"
           $subject = git log -1 --format=%s
-          $betaTag = "$tag-beta.1"
+          $betaNumber = python -c "import mirom; print(mirom.BETA_NUMBER)"
+          if ($betaNumber -notmatch '^\d+$') { throw "测试版编号格式错误" }
+          $betaTag = "$tag-beta.$betaNumber"
           $beta = ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ceq $betaTag) -or
                   ($env:GITHUB_REF_TYPE -eq "branch" -and $subject -ceq "release: whitebear $betaTag")
           if ($beta) { $tag = $betaTag }
@@ -181,7 +183,7 @@ jobs:
           $title = "白熊下载器 $version"
           if ($beta) {
             $options = @('--prerelease','--latest=false')
-            $title += " Beta 1"
+            $title += " Beta $betaNumber"
           }
           $file = "WhiteBear-Downloader-$($tag.Substring(1))-win64.zip"
           $package = Join-Path $zip.DirectoryName $file

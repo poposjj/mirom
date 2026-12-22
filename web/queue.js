@@ -15,6 +15,13 @@ function sizeEstimate(text){
  const match=/([\d.]+)\s*([KMG])i?B/i.exec(text||'')
  return match?Math.round(Number(match[1])*1024**(' KMG'.indexOf(match[2].toUpperCase()))):0
 }
+// 服务端确认长度后，列表、详情与历史统一用同一份字节数。目录标称值只用于预估。
+const measuredSize=j=>j.progress?.total||j.size||j.row.exact||0
+function transferSize(j){
+ const total=measuredSize(j)
+ if(total)return bytes(total)
+ return sizeEstimate(j.row.size)?'约 '+j.row.size:'待确认'
+}
 function selectRow(row,checked){
  if(inProgress(row.file)||isExternal(row))return
  if(!checked&&vendorWait.has(row.file)){vendorWait.delete(row.file);drainChecks()}
@@ -36,7 +43,7 @@ function reflectCart(){
  $('batch').disabled=$('cartStart').disabled=!!pending||!cart.size
  $('picked').textContent='已选 '+cart.size+' 个'+(pending?' · 核对 '+pending+' 个':'')
  const entries=[...cart.values()]
- const sizes=entries.map(v=>sizeEstimate(v.row.size))
+ const sizes=entries.map(v=>v.row.exact||sizeEstimate(v.row.size))
  const total=sizes.every(Boolean)?'约 '+bytes(sizes.reduce((a,b)=>a+b,0)):''
  $('pickedSize').textContent=total
  if(!$('cartDialog').open)return
@@ -52,7 +59,8 @@ function submitCart(){
  submitFiles([...cart.values()],true)
 }
 function remember(info,archived=false){
- const j={...info,points:[],events:[],logs:[],speed:[],winner:info.result?.selected||'',paused:false,
+ const title=info.title.replace(' · 按型号查看','')
+ const j={...info,title,points:[],events:[],logs:[],speed:[],winner:info.result?.selected||'',paused:false,
           done:archived,archived,avg:info.progress?.avg||0,peak:info.progress?.peak||0,stage:'queued',limit:prefs.limit}
  transfers.set(j.id,j)
  if(!archived||!byFile.has(j.row.file))byFile.set(j.row.file,j)
@@ -93,10 +101,12 @@ function mini(){
  $('miniText').textContent=new Set(list.map(j=>j.group)).size+' 个任务 · '+rate(list.reduce((n,j)=>n+speedOf(j),0))
 }
 function summary(list){
- let speed=0,complete=0,done=0,total=0,ended=0,finished=0,waiting=0,paused=0,known=true
+ let speed=0,complete=0,done=0,total=0,ended=0,finished=0,waiting=0,paused=0,known=true,estimated=false
  for(const j of list){
    speed+=speedOf(j)
-   const size=j.size||j.progress?.total||sizeEstimate(j.row.size)
+   const actual=measuredSize(j)
+   const size=actual||sizeEstimate(j.row.size)
+   if(!actual)estimated=true
    known=known&&size>0
    total+=size
    done+=j.result?.ok?size:j.progress?.done||0
@@ -108,7 +118,7 @@ function summary(list){
  const pct=known&&total?done/total*100:list.reduce((a,j)=>a+percent(j),0)/count
  const label=count===1?status(list[0]):closed?(complete===count?'全部完成':complete+' 个完成 · '+(count-complete)+' 个未完成'):
    [active?active+' 个进行中':'',paused?paused+' 个暂停':'',waiting?waiting+' 个等待':''].filter(Boolean).join(' · ')
- return {speed,closed,complete,count,finished,label,pct,done,total:known?total:0}
+ return {speed,closed,complete,count,finished,label,pct,done,estimated,total:known?total:0}
 }
 function showQueue(){
  $('task').hidden=$('members').hidden=$('back').hidden=true
@@ -136,8 +146,9 @@ function renderQueue(){
    const first=s.list[0],multi=s.count>1
    const title=multi?'批量下载 · '+s.count+' 个文件':first.title+' · '+kinds[first.row.kind]
    const caption=multi?[...new Set(s.list.map(j=>j.title.split(' · ')[0]))].join('、')+'　已完成 '+s.complete+' / '+s.count:
-        first.row.version+' · '+first.row.size
-   const meta=past?dateLabel(s.finished):s.total?bytes(s.done)+' / '+bytes(s.total):bytes(s.done)
+        [first.row.version,first.winner?lineTitle(first.winner):first.row.drive?'公开网盘':'',past?transferSize(first):''].filter(Boolean).join(' · ')
+   const total=s.total?(s.estimated?'约 ':'')+bytes(s.total):'待确认'
+   const meta=past?dateLabel(s.finished):bytes(s.done)+' / '+total
    let b=host.children[index]
    if(!b||b.dataset.group!==first.group){
      b=document.createElement('button'); b.dataset.group=first.group
@@ -205,7 +216,7 @@ function renderDetail(){
  $('taskStatus').textContent=status(j)
  $('fill').style.width=percent(j)+'%'
  $('pct').textContent=percent(j).toFixed(1)+'%'
- $('traffic').textContent=p.total?bytes(j.result?.ok?p.total:p.done)+' / '+bytes(p.total):j.row.size
+ $('traffic').textContent=p.total?bytes(j.result?.ok?p.total:p.done)+' / '+transferSize(j):transferSize(j)
  $('speed').textContent=s?rate(s):''
  $('eta').textContent=frozen||j.stopping?'':j.paused?'已暂停':p.eta>0?'预计剩余 '+hms(p.eta):j.stage==='queued'?'等待空闲位置':'正在估算'
  $('limitBadge').hidden=!j.limit||j.archived

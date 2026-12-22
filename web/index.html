@@ -77,7 +77,7 @@
     <div id="queue">
       <div class="row queueHead">
         <div class="tabs"><button class="on" id="live">进行中</button><button id="past">下载记录</button></div>
-        <div class="grow"></div><span id="sumSpeed"></span><button class="plain" id="clearHistory" hidden>清空记录</button>
+        <div class="grow"></div><span id="sumSpeed" title="各任务最近 3 秒的平均速度之和。新任务按实际用时计算，短时读数可能波动。限速由所有任务共享。"></span><button class="plain" id="clearHistory" hidden>清空记录</button>
       </div>
       <div id="jobList"></div>
       <div id="noTask" class="box empty"><i data-i="down"></i><h2 id="emptyTitle">还没有下载任务</h2><p id="emptyText">勾选多个版本可加入清单，一键下载。</p><button class="primary" data-tab="library">浏览固件库</button></div>
@@ -149,7 +149,24 @@
     </div>
     <div class="explain"><i data-i="check"></i>自动选择下载线路，代理跟随系统。有校验值时自动核对文件。</div>
     <p id="locked" hidden>全部任务结束后可以修改设置。</p>
-    <div class="about">白熊下载器 <span id="aboutVer"></span>　·　by poposjj　·　固件库按品牌标注来源</div>
+    <div class="box" id="disclosure">
+      <div class="row"><i class="accent" data-i="info"></i><h2>免责声明</h2></div>
+      <p>白熊下载器是独立项目，仅提供公开固件的检索和下载，不提供刷机服务。品牌名称和图标仅用于识别设备。</p>
+      <p>厂商和第三方站点的资料可能滞后。刷机前请备份数据，核对机型、地区和包类型。使用增量包还需核对起始版本。</p>
+      <details id="references">
+        <summary class="row"><i class="accent" data-i="globe"></i><b>引用站点</b><span class="grow"></span><span id="siteCount"></span><i data-i="chev"></i></summary>
+        <dl id="siteList"></dl>
+        <p>点击站点名在系统浏览器中打开。部分文件由华为或荣耀 CDN 分发，部分存档使用 Google 云端硬盘或夸克网盘。</p>
+      </details>
+      <div class="row" id="contact">
+        <i class="accent" data-i="chat"></i><div class="grow">
+          <b>侵权联系</b><span>作者 QQ <strong id="contactQQ"></strong>（周六、日上线）</span>
+          <p>请提供相关页面链接、涉及的内容和权属说明，方便作者核实处理。</p>
+        </div>
+        <button class="plain" id="copyQQ"><i data-i="copy"></i>复制 QQ 号</button>
+      </div>
+    </div>
+    <div class="about">白熊下载器 <span id="aboutVer"></span>　·　by poposjj</div>
   </section>
 </main>
 
