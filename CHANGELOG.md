@@ -5,6 +5,24 @@
 
 ---
 
+## [4.0.2]
+
+**白熊下载器 4.0.2 正式版 · Windows 64 位**
+
+[下载 Windows 安装包](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.2/WhiteBear-Downloader-4.0.2-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.2/WhiteBear-Downloader-4.0.2-win64-Setup.exe.sha256) · [源代码](https://github.com/poposjj/WhiteBear-Downloader/tree/v4.0.2)
+
+### 安装与启动
+
+- **首次交互安装默认勾选「同步在线状态」**。开启后，作者可查看随机安装编号、公网 IP、运行状态和时间。安装时可以取消，也可以在「设置 → 在线状态同步」关闭。关闭不影响固件下载。
+- 软件启动时直接进入固件库，没有同步弹窗。开机自启动仍默认关闭。静默安装不改变已有的同步选择，已关闭的同步不会因重装而自动恢复。
+- 升级前请先退出旧版。桌面快捷方式自动创建，收藏、下载记录和原有设置继续保留。
+
+### 同步与隐私
+
+无需注册或绑定 GitHub。安装阶段只在本机记录选择。开启后，软件启动时和运行期间约每分钟向状态服务报到，正常退出时发送通知。连续 3 分钟未收到消息时显示离线。
+
+同步模块不上传硬件序列号、收藏、下载记录或文件路径。在设置中关闭会请求删除记录。管理页只显示最近 24 小时有联系的记录。详见[隐私声明和测试方法](https://github.com/poposjj/WhiteBear-Downloader/blob/v4.0.2/PRIVACY.md)。
+
 ## [4.0.2 Beta 1] 源码预览
 
 - 桌面设置新增可选的在线状态同步，默认关闭。明确同意后自动报到，无需登录。

@@ -1,4 +1,4 @@
-"""Offline coverage of the opt-in desktop reporter. No connection to a live service."""
+"""Offline tests for installer choices, settings and reports. No live service calls."""
 import json
 from pathlib import Path
 import sys
@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from presence import Presence, ENDPOINT, submit, NoRedirect
+from presence import Presence, ENDPOINT, submit, NoRedirect, record_setup_choice
 
 
 class PresenceTests(unittest.TestCase):
@@ -46,6 +46,39 @@ class PresenceTests(unittest.TestCase):
             self.assertFalse(item.file.exists())
             factory.assert_not_called()
 
+    def test_install_choice_applies_on_normal_launch_only(self):
+        with patch("presence.build_opener") as factory:
+            record_setup_choice(self.folder, True)
+            item = self.reporter()
+            self.assertTrue(item.enabled)
+            self.assertIsNone(item.thread)
+            before = item.file.read_bytes()
+            record_setup_choice(self.folder, True)
+            self.assertEqual(item.file.read_bytes(), before)
+            factory.assert_not_called()
+        item.start()
+        self.assertTrue(self.changed.wait(2))
+        item.finish()
+        self.assertEqual([c[2] for c in self.calls], ["online", "close"])
+        record_setup_choice(self.folder, False)
+        self.assertFalse(self.reporter().enabled)
+        self.assertEqual(json.loads(item.file.read_text()), {"enabled": False})
+
+    def test_decline_and_reinstall_stay_off(self):
+        record_setup_choice(self.folder, False)
+        record_setup_choice(self.folder, True)
+        item = self.reporter()
+        item.start()
+        self.assertIsNone(item.thread)
+        self.assertFalse(self.calls)
+        item.change(True)
+        self.assertTrue(self.changed.wait(2))
+        item.change(False)
+        item.finish()
+        record_setup_choice(self.folder, True)
+        self.assertFalse(self.reporter().enabled)
+        self.assertEqual([c[2] for c in self.calls], ["online", "erase"])
+
     def test_fail_closed(self):
         item = self.reporter()
         item.start()
@@ -77,7 +110,8 @@ class PresenceTests(unittest.TestCase):
         self.assertTrue(self.changed.wait(2))
         again.change(False)
         again.finish()
-        self.assertFalse(again.enabled or again.file.exists())
+        self.assertFalse(again.enabled)
+        self.assertEqual(json.loads(again.file.read_text()), {"enabled": False})
         self.assertIn("已移除", again.status)
         self.assertEqual([c[2] for c in self.calls], ["online", "close", "online", "erase"])
         self.assertEqual(self.calls[0][0], self.calls[2][0])
@@ -119,7 +153,7 @@ class PresenceTests(unittest.TestCase):
         item.change(True)
         self.assertTrue(started.wait(2))
         item.change(False)
-        self.assertFalse(item.file.exists())
+        self.assertEqual(json.loads(item.file.read_text()), {"enabled": False})
         release.set()
         item.finish()
         self.assertIn("暂时无法移除", item.status)

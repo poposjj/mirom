@@ -17,9 +17,9 @@ import mirom as M
 import vendors
 import feeds
 from transfers import TransferPool
-from presence import Presence
+from presence import Presence, record_setup_choice
 from catalog import Catalog, INDEX, SITE, read_json, save_json
-from PySide6.QtCore import QFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QFileDialog
 from PySide6.QtWebChannel import QWebChannel
@@ -781,7 +781,16 @@ def main():
     parser.add_argument("--selftest", "--check", action="store_true")
     parser.add_argument("--shot", metavar="PNG")
     parser.add_argument("--diag", metavar="FILE")
+    parser.add_argument("--setup-presence", choices=("on", "off"), help="仅保存安装向导的在线状态同步选择")
     args = parser.parse_args()
+    if args.setup_presence:
+        app = QCoreApplication([sys.argv[0]])
+        app.setApplicationName("MiRom")
+        folder = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+        if not folder:
+            return 1
+        record_setup_choice(Path(folder), args.setup_presence == "on")
+        return 0
     if args.selftest or args.diag:
         log = io.StringIO()
         with contextlib.redirect_stdout(log):

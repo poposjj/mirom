@@ -14,10 +14,11 @@ $startup = [Environment]::GetFolderPath('CommonStartup')
 $shortcut = Join-Path $desktop '白熊下载器.lnk'
 $menuLink = Join-Path $startMenu '白熊下载器.lnk'
 $loginLink = Join-Path $startup '白熊下载器（登录时启动）.lnk'
+$presenceFile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MiRom\presence.json'
 $root = Join-Path $env:RUNNER_TEMP "WhiteBear-$([guid]::NewGuid())"
 $custom = Join-Path $root '自选目录 with spaces\白熊下载器'
 $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{BB379621-7E40-4D13-96BB-D1DF2ADFA156}_is1'
-foreach ($item in @($default, $shortcut, $menuLink, $loginLink, $uninstallKey, $root)) {
+foreach ($item in @($default, $shortcut, $menuLink, $loginLink, $uninstallKey, $root, $presenceFile)) {
     if (Test-Path -LiteralPath $item) { throw "验收路径已存在 $item" }
 }
 $null = New-Item -Path $root -ItemType Directory
@@ -74,6 +75,18 @@ function Test-Uninstall([string]$Directory) {
 
 Invoke-SetupProcess $setup.FullName $quiet
 Test-InstalledCopy $default $false
+if (Test-Path -LiteralPath $presenceFile) { throw '静默安装或截图不应启用状态同步' }
+# Exercise the two original-user setup actions on the disposable runner, without opening
+# a normal session or printing the per-installation credential.
+$exe = Join-Path $default '白熊下载器.exe'
+Invoke-SetupProcess $exe @('--setup-presence','on')
+$saved = Get-Content -LiteralPath $presenceFile -Raw | ConvertFrom-Json
+if ($saved.enabled -ne $true -or $saved.key.Length -ne 64) { throw '安装页勾选未保存' }
+Invoke-SetupProcess $exe @('--setup-presence','off')
+Invoke-SetupProcess $exe @('--setup-presence','on')
+$saved = Get-Content -LiteralPath $presenceFile -Raw | ConvertFrom-Json
+if ($saved.enabled -ne $false -or $saved.key) { throw '重装覆盖了已关闭的同步设置' }
+Write-Host '静默安装、安装助手、取消与重装偏好检查通过'
 Test-Uninstall $default
 Invoke-SetupProcess $setup.FullName ($quiet + @(('/DIR="{0}"' -f $custom), '/TASKS="autostart"'))
 Test-InstalledCopy $custom $true

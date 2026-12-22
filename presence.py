@@ -7,17 +7,33 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 from catalog import read_json, save_json
 
-# 在线状态同步声明 / Optional presence reporting (4.0.2 Beta 1)
-# 用途是统计自愿参与的在线安装数。默认关闭，桌面用户选择「同意并开启」后才保存授权。
+# 在线状态同步声明 / Optional presence reporting (4.0.2)
+# 交互安装时「同步在线状态」默认勾选，可取消。安装仅记录当前用户的选择，不联网。
+# 首次正常启动按安装选择执行，不弹窗。无有效记录不发送，设置页可随时关闭。
 # Presence.read_key/start 核对本地授权版本和下方地址。submit 只发送 key、run、event。
 # key 是可关联多次启动的随机写入凭据，run 每次启动同步时生成。服务端可见连接 IP
 # 和请求时间。关闭后停止定时报到并请求删除，网络故障可能导致删除未送达。
 # Data flow and limits: PRIVACY.md. Offline checks: python tests/test_presence.py
-# Opt-in only. The service sees the connection IP and can link sessions by installation.
+# The visible installer option is preselected. Silent setup does not change the preference.
+# The service sees the connection IP and can link sessions by installation.
 # Client tests cover the requests sent, not the operator's handling of data on the server.
 ENDPOINT = "https://whitebear-presence.poposjj.chatgpt.site/v1/presence"
 INTERVAL = 60
 CONSENT = 1
+
+
+def save_enabled(path, key):
+    save_json(path, dict(enabled=True, consent=CONSENT, endpoint=ENDPOINT, key=key))
+
+
+def record_setup_choice(folder, enabled):
+    """Persist an interactive installation choice. Never start a network worker here."""
+    path = folder / "presence.json"
+    if enabled is False:
+        save_json(path, {"enabled": False})
+    elif enabled is True and not path.exists():
+        # Retain existing IDs, explicit opt-outs and fail-closed decisions on reinstall.
+        save_enabled(path, secrets.token_hex(32))
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -88,7 +104,7 @@ class Presence:
             if self.thread and self.thread.is_alive():
                 raise ValueError("正在移除旧记录，请稍后开启")
             key = self.read_key() or secrets.token_hex(32)
-            save_json(self.file, dict(enabled=True, consent=CONSENT, endpoint=ENDPOINT, key=key))
+            save_enabled(self.file, key)
             self._key, self.thread, self.status = key, None, "正在连接"
             self.start()
         else:
@@ -97,11 +113,11 @@ class Presence:
             self.erase = True
             self.stop.set()
             try:
-                self.file.unlink(missing_ok=True)
+                save_json(self.file, {"enabled": False})
             except OSError:
-                # A lock can prevent unlink on Windows. Replace the consent record if possible.
+                # If replacing the file fails, still try to revoke the existing authorization.
                 try:
-                    save_json(self.file, {"enabled": False})
+                    self.file.unlink(missing_ok=True)
                 except OSError:
                     self.local_error = True
                     self.status = "本次已停用，未能清除本机授权，请检查设置目录权限"
