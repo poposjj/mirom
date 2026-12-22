@@ -67,10 +67,10 @@ function bearIcon(key,pose=poses[key]){
   '<g transform="'+turn+'" fill="white" stroke="#20242c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+animal+'</g>'+
   '<g transform="translate('+(cx-132)+' '+(y-62)+')">'+mark+'</g></svg>'
 }
-function belongs(d){
- if(maker==='redmi')return /红米|redmi/i.test(d.name)
- if(maker==='poco')return /poco/i.test(d.name)
- if(maker==='xiaomi')return /小米|xiaomi/i.test(d.name)||!/红米|redmi|poco/i.test(d.name)
+function belongs(d,key=maker){
+ if(key==='redmi')return /红米|redmi/i.test(d.name)
+ if(key==='poco')return /poco/i.test(d.name)
+ if(key==='xiaomi')return /小米|xiaomi/i.test(d.name)||!/红米|redmi|poco/i.test(d.name)
  return true
 }
 // 侧栏和列表复用相同的图文组合。只有外层 button 可聚焦、可点击。
@@ -91,34 +91,51 @@ function paintBrand(key){
    return '<li><button data-maker="'+b+'" aria-pressed="'+selected+'" style="--brand-ink:'+makers[b][2]+'">'+
     buttonFace(b)+'</button></li>'
  }).join('')
- $('heading').textContent=key==='xiaomi'?'选择机型':name+' 机型'
- $('query').placeholder='搜索'+name+'机型或代号'
  $('dateHead').textContent=plusFamily()?'收录日期':'发布日期'
 }
-function switchBrand(key){
+let pendingFavorite=''
+function switchBrand(key, favoriteCode=''){
+ dismissGuide()
  $('brandDialog').close()
  if(!makers[key])return
  showTab('library')
- if(maker===key)return
+ if(maker===key&&!favoriteCode)return
+ pendingFavorite=favoriteCode
  paintBrand(key)
  models=[];rows=[];current=null;page='';expanded='';filter='all';market='全部地区'
- favorites=false;syncing=true;epoch=0;checkedPages.clear()
+ syncing=true;epoch=0;checkedPages.clear()
  indexWarning=pageWarning=''
- $('query').value=$('version').value=''
- $('stars').classList.remove('on');$('all').classList.add('on')
+ $('version').value=''
+ if(!favoriteCode)$('query').value=''
  $('name').textContent=manufacturer(key)+' 固件库'
  $('code').textContent='';$('region').replaceChildren()
- $('models').scrollTop=0
- $('count').textContent='…'
- $('models').innerHTML='<div class="empty">正在读取机型目录…</div>'
+ renderDevices()
+ if(!favorites){
+   $('models').scrollTop=0
+   $('count').textContent='…'
+   $('models').innerHTML='<div class="empty">正在读取机型目录…</div>'
+ }
  $('syncState').textContent='正在读取目录'
  syncNote();renderVersions()
  send('brand',{brand:key})
 }
-function initBrands(){
+function dismissGuide(){
+ $('brandGuide').hidden=true
+ $('modelHead').hidden=false
+}
+function initBrands(guide){
  paintBrand('xiaomi')
+ if(guide){
+   $('brandGuide').hidden=false
+   $('modelHead').hidden=true
+   $('closeGuide').onclick=dismissGuide
+   $('guideSwitch').onclick=()=>$('brandButton').click()
+   setTimeout(dismissGuide,12000)
+   send('guideSeen')
+ }
  const dialog=$('brandDialog')
  $('brandButton').onclick=()=>{
+   dismissGuide()
    $('brandButton').classList.add('visited')
    $('brandButton').setAttribute('aria-expanded','true')
    dialog.showModal()

@@ -44,6 +44,7 @@ FILES = [
     "README.md",
     "CHANGELOG.md",
     "docs/brands.png", "docs/cart.png", "docs/regions.png", "docs/honor.png", "docs/settings.png",
+    "docs/guide.png", "docs/favorites.png",
     "requirements.txt",
     "mirom.py",
     "mirom_gui.py",

@@ -119,16 +119,32 @@ def downloads_dir():
     return QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or str(Path.home() / "Downloads")
 
 
+def favorite_info(device, brand):
+    aliases = device.get("aliases")
+    return dict(name=device["name"], brand=brand,
+                display=device.get("display") if isinstance(device.get("display"), str) else "",
+                aliases=[s for s in aliases if isinstance(s, str)] if isinstance(aliases, list) else [])
+
+
 def load_preferences(path):
     data = read_json(path, {})
     if not isinstance(data, dict):
         data = {}
+    favorites = data.get("favorites")
+    favorites = list(dict.fromkeys(s for s in favorites if isinstance(s, str) and s)) if isinstance(favorites, list) else []
+    saved = data.get("favorite_info")
+    info = {}
+    if isinstance(saved, dict):
+        for code in favorites:
+            entry = saved.get(code)
+            if (isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                    and isinstance(entry.get("brand"), str) and entry["brand"] in vendors.BRANDS):
+                info[code] = favorite_info(entry, entry["brand"])
     directory = data.get("folder")
     limit = data.get("limit")
     return dict(folder=directory if isinstance(directory, str) and os.path.isabs(directory) else downloads_dir(),
                 limit=limit if type(limit) in (int, float) and 0 <= limit <= 10000 else 0,
-                favorites=[s for s in data.get("favorites", []) if isinstance(s, str)]
-                if isinstance(data.get("favorites"), list) else [],
+                favorites=favorites, favorite_info=info, brand_guide_seen=data.get("brand_guide_seen") is True,
                 last=str(data.get("last", "")),
                 last_by_brand={k:v for k,v in data["last_by_brand"].items()
                                if k in vendors.BRANDS and isinstance(v,str)}
@@ -188,6 +204,8 @@ class Bridge(QObject):
         self.seed = read_json(WEB / "starter.json", {})
         self.seed.update(read_json(WEB / "vendors.json", {}))
         self.brand = "xiaomi"
+        self.current_models = {}
+        self.restore_favorites()
         self.source_pages = {}
         self.supplements = {}
         self.backups = {}
@@ -208,6 +226,25 @@ class Bridge(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_MS)
         self.timer.timeout.connect(lambda: self.request_index(True))
+
+    def restore_favorites(self):
+        """兼容只有代号的旧收藏。只读本地目录，缺失的记录仍可取消收藏。"""
+        saved = self.prefs["favorite_info"]
+        missing = set(self.prefs["favorites"]) - saved.keys()
+        for brand in ("xiaomi", *vendors.SOURCES):
+            if not missing:
+                break
+            path = INDEX if brand == "xiaomi" else "@" + brand
+            for record in (self.store.cached(path), self.seed.get(path, {})):
+                if not isinstance(record.get("data"), list):
+                    continue
+                for d in record["data"]:
+                    if not isinstance(d, dict) or not isinstance(d.get("name"), str):
+                        continue
+                    code = d.get("code")
+                    if isinstance(code, str) and code in missing:
+                        saved[code] = favorite_info(d, brand)
+                        missing.remove(code)
 
     def post(self, kind, **kwargs):
         self.updateUI.emit(json.dumps(dict(type=kind, **kwargs), ensure_ascii=False))
@@ -295,6 +332,18 @@ class Bridge(QObject):
                                                         and r["name"] != "按型号查看" else "")
                                 for m in data for r in m["regions"]})
             if source == (self.brand if self.brand in vendors.SOURCES else "xiaomi"):
+                self.current_models = {d["code"]: d for d in data}
+                saved = self.prefs["favorite_info"]
+                changed = False
+                for code in self.prefs["favorites"]:
+                    if code in self.current_models:
+                        brand = saved.get(code, {}).get("brand", self.brand)
+                        item = favorite_info(self.current_models[code], brand)
+                        if item != saved.get(code):
+                            saved[code] = item
+                            changed = True
+                if changed:
+                    self.persist()
                 self.post("index", devices=data, path=path, brand=self.brand,
                           source=vendors.SOURCES.get(source, "XiaomiROM"), **meta)
         elif kind == "versions":
@@ -557,11 +606,13 @@ class Bridge(QObject):
         if action == "ready":
             self.post("init", prefs=self.prefs, version=M.VERSION, displayVersion=DISPLAY_VERSION,
                       history=self.history, countries=vendors.REGIONS, contactQQ=CONTACT_QQ,
+                      guide=not self.snapshot and not self.prefs["brand_guide_seen"],
                       references={group: list(sites) for group, sites in REFERENCES.items()})
             self.request_index(True)
             if not self.snapshot:
                 self.timer.start()
         elif action == "brand" and msg.get("brand") in vendors.BRANDS:
+            self.current_models = {}
             self.brand = msg["brand"]
             self.request_index(True)
         elif action == "reference":
@@ -609,13 +660,21 @@ class Bridge(QObject):
             self.history = [x for x in self.history if x["group"] in live]
             self.save_history()
             self.post("cleared")
-        elif action == "favorite" and msg.get("code") in self.pages.values():
+        elif action == "guideSeen" and not self.prefs["brand_guide_seen"]:
+            self.prefs["brand_guide_seen"] = True
+            self.persist()
+        elif action == "favorite" and isinstance(msg.get("code"), str):
             code = msg["code"]
             stars = self.prefs["favorites"]
+            saved = self.prefs["favorite_info"]
             if code in stars:
                 stars.remove(code)
-            else:
+                saved.pop(code, None)
+            elif code in self.current_models:
                 stars.append(code)
+                saved[code] = favorite_info(self.current_models[code], self.brand)
+            else:
+                return
             self.persist()
         elif action in ("pauseGroup", "resumeGroup", "cancelGroup"):
             self.control_group(msg["group"], action)

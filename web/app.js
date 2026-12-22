@@ -61,6 +61,7 @@ all('[data-pay]').forEach(button=>button.onclick=()=>{
 $('payClose').onclick=()=>$('payDialog').close()
 $('payDialog').onclick=e=>{if(e.target===$('payDialog'))$('payDialog').close()}
 function showTab(name){
+ if(name!=='library')dismissGuide()
  if($('payDialog').open)$('payDialog').close()
  tab=name
  for(const e of all('.page')) e.hidden=e.id!==tab
@@ -88,18 +89,56 @@ function syncNote(){
  $('warning').textContent=pageWarning||indexWarning
  $('warning').hidden=!$('warning').textContent
 }
+function indexedModel(d){
+ return {...d,key:norm(d.name),alias:norm([d.name,d.code,...(d.aliases||[]),d.regions?.[0]?.page||''].join(' '))}
+}
+function savedModels(){
+ const local=new Map(models.map(d=>[d.code,d]))
+ return prefs.favorites.map(code=>{
+   const saved=prefs.favorite_info[code]
+   const d=local.get(code)||indexedModel({...saved,code,name:saved?.name||code})
+   let brand=saved?.brand
+   // 旧版小米、红米和 POCO 共用同一份索引。共享机型按代号只显示一次。
+   if(brand==='xiaomi'&&!belongs(d,brand))brand=belongs(d,'redmi')?'redmi':'poco'
+   if(!brand&&local.has(code))brand=maker
+   return {...d,brand,alias:d.alias+norm(brand?manufacturer(brand)+wordmarks[brand]:'')}
+ })
+}
 function renderDevices(){
  const q=norm($('query').value)
- const visible=models.filter(d=>(!favorites||prefs.favorites.includes(d.code)) && d.alias.includes(q))
+ const list=favorites?savedModels():models
+ const visible=q?list.filter(d=>d.alias.includes(q)):list
  if(q)visible.sort((a,b)=>Number(b.key===q)-Number(a.key===q)||Number(b.key.startsWith(q))-Number(a.key.startsWith(q)))
+ $('heading').textContent=favorites?'我的收藏':maker==='xiaomi'?'选择机型':manufacturer(maker)+' 机型'
+ $('query').placeholder=favorites?'搜索收藏的机型或代号':'搜索'+manufacturer(maker)+'机型或代号'
  $('count').textContent=visible.length
  $('models').innerHTML=visible.map(d=>{
-   const selected=current?.code===d.code
-   return '<button class="model '+(selected?'on':'')+'" data-code="'+esc(d.code)+'" title="'+esc(d.name)+'"><span class="device">'+icon(/pad|平板/i.test(d.name)?'pad':'phone')+'</span><span><b>'+esc(d.name)+'</b><small>'+esc(d.display||d.code)+'　·　'+(d.display==='第三方存档'?'按型号查看':plusFamily()?'版本目录':d.regions.length+' 个地区')+'</small></span>'+(addedModels.has(d.code)?badge:prefs.favorites.includes(d.code)?'<i class="filled">'+svg('star')+'</i>':selected?icon('chev'):'')+'</button>'
- }).join('')||'<div class="empty">'+(favorites&&!q?'点机型名旁的星标即可收藏':'未找到机型，可尝试输入设备代号')+'</div>'
+   const selected=current?.code===d.code, saved=prefs.favorites.includes(d.code)
+   const description=favorites?(d.brand?wordmarks[d.brand]+' · '+(d.display||d.code):'本地目录暂未收录'):
+     (d.display||d.code)+'　·　'+(d.display==='第三方存档'?'按型号查看':plusFamily()?'版本目录':d.regions.length+' 个地区')
+   const code=esc(d.code),name=esc(d.name)
+   const hint=saved?'取消收藏':'收藏'
+   return '<div class="deviceRow"><button class="model '+(selected?'on':'')+'" data-code="'+code+'" title="'+name+'">'+
+     '<span class="device">'+icon(/pad|平板/i.test(d.name)?'pad':'phone')+'</span><span><b>'+name+'</b><small>'+esc(description)+'</small></span>'+
+     (addedModels.has(d.code)?badge:'')+'</button>'+
+     '<button class="rowStar icon '+(saved?'filled':'')+'" data-star="'+code+'" aria-pressed="'+saved+'" aria-label="'+hint+' '+name+'" title="'+hint+'">'+icon('star')+'</button></div>'
+ }).join('')||'<div class="empty">'+(favorites&&!q?'点击机型旁的星标，收藏会显示在这里':'未找到机型，可尝试输入设备代号')+'</div>'
+ $('fav').disabled=!current
  $('fav').classList.toggle('filled',prefs.favorites.includes(current?.code))
+ $('fav').setAttribute('aria-pressed',String($('fav').classList.contains('filled')))
  $('fav').title=$('fav').classList.contains('filled')?'取消收藏':'收藏当前机型'
  $('fav').setAttribute('aria-label',$('fav').title)
+}
+function openModel(code){
+ const device=models.find(d=>d.code===code)
+ if(device){
+   pendingFavorite=''
+   choose(device)
+   return
+ }
+ const saved=savedModels().find(d=>d.code===code)
+ if(saved?.brand)switchBrand(saved.brand,code)
+ else notify('本地目录暂未收录此机型，请刷新对应品牌的目录')
 }
 function choose(device,target,fresh=false){
  if(!device)return
@@ -284,7 +323,7 @@ function message(raw){
  case 'init':
    prefs=e.prefs
    countries=e.countries||{}
-   initBrands()
+   initBrands(e.guide)
    restoreHistory(e.history||[])
    $('ver').textContent='v'+e.version
    $('aboutVer').textContent='v'+e.displayVersion
@@ -296,7 +335,7 @@ function message(raw){
  case 'index':{
    if(e.brand&&e.brand!==maker)break
    const before=page||prefs.last_by_brand?.[maker]||(maker==='xiaomi'?prefs.last:'')
-   e.devices=e.devices.filter(belongs)
+   e.devices=e.devices.filter(d=>belongs(d))
    if(!e.devices.length){
      indexWarning='暂无该品牌的机型记录，请刷新';syncing=false;syncNote();renderDevices();break
    }
@@ -310,8 +349,19 @@ function message(raw){
        else for(const r of d.regions)if(!prior.regions.some(v=>v.page===r.page))addedRegions.add(r.page)
      }
    }
-   models=e.devices.map(d=>({...d,key:norm(d.name),alias:norm([d.name,d.code,...(d.aliases||[]),d.regions[0].page].join(' '))}))
-   const pick=models.find(d=>d.regions.some(r=>r.page===before))||models.find(d=>d.code===makers[maker][3]||d.name===makers[maker][3])||models[0]
+   models=e.devices.map(indexedModel)
+   const wanted=models.find(d=>d.code===pendingFavorite)
+   if(pendingFavorite&&!wanted){
+     renderDevices()
+     if(!e.cached||e.warning||e.snapshot){
+       indexWarning='该收藏暂未收录，请刷新目录或选择其他机型'
+       $('syncState').textContent='未找到收藏机型'
+       syncing=false;syncNote()
+     }
+     return
+   }
+   pendingFavorite=''
+   const pick=wanted||models.find(d=>d.regions.some(r=>r.page===before))||models.find(d=>d.code===makers[maker][3]||d.name===makers[maker][3])||models[0]
    models.sort((a,b)=>Number(b.code===pick.code)-Number(a.code===pick.code)||Number(addedModels.has(b.code))-Number(addedModels.has(a.code)))
    $('syncState').textContent=(e.source||'XiaomiROM')+' · '+(e.cached||e.warning?'本地缓存':'同步于 '+clock(e.stamp))
    indexWarning=e.warning||''
@@ -367,7 +417,7 @@ function message(raw){
    if(e.action==='index'&&e.path!==(miFamily()?'/series/':'@'+maker))return
    if(e.action==='index'){
      indexWarning=e.message;syncing=false;$('syncState').textContent='同步失败'
-     if(!models.length)$('models').textContent='暂无机型，请刷新'
+     if(!models.length&&!favorites)$('models').textContent='暂无机型，请刷新'
    }else if(e.action==='versions'&&e.path===page){
      syncing=false;pageWarning=e.message
      if(!rows.length)$('versions').innerHTML='<div class="empty">请切换地区或点击下方刷新</div>'
@@ -473,10 +523,12 @@ all('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab))
 $('collapse').onclick=()=>showTab('library')
 $('mini').onclick=()=>{const list=activeJobs(); if(list.length===1)openDetail(list[0].id,true);else showTab('downloads')}
 $('models').onclick=e=>{
+ const star=e.target.closest('[data-star]')
+ if(star)return send('favorite',{code:star.dataset.star})
  const code=e.target.closest('[data-code]')?.dataset.code
- if(code)choose(models.find(d=>d.code===code))
+ if(code)openModel(code)
 }
-$('query').oninput=()=>{renderDevices();$('models').scrollTop=0}
+$('query').oninput=()=>{dismissGuide();renderDevices();$('models').scrollTop=0}
 $('query').onkeydown=e=>{if(e.key==='Enter')$('models').querySelector('button')?.click()}
 $('region').onchange=()=>{
  if(marketFilter()){market=$('region').value;updateList()}
@@ -484,7 +536,12 @@ $('region').onchange=()=>{
 }
 $('fav').onclick=()=>current&&send('favorite',{code:current.code})
 for(const id of ['stars','all'])$(id).onclick=()=>{
- favorites=id==='stars';$('stars').classList.toggle('on',favorites);$('all').classList.toggle('on',!favorites);renderDevices()
+ dismissGuide()
+ if(favorites!==(id==='stars'))$('query').value=''
+ favorites=id==='stars'
+ $('stars').classList.toggle('on',favorites);$('all').classList.toggle('on',!favorites)
+ $('models').scrollTop=0
+ renderDevices()
 }
 $('version').oninput=updateList
 all('[data-kind]').forEach(b=>b.onclick=()=>{filter=b.dataset.kind;updateList()})
@@ -530,6 +587,7 @@ $('limit').onkeydown=e=>{if(e.key==='Enter')$('saveLimit').click()}
 bindQueue()
 document.onkeydown=e=>{
  if(document.querySelector("dialog[open]"))return
+ if(e.key==='Escape')dismissGuide()
  if(e.key==='Escape'&&$('downloads').classList.contains('floating'))showTab('library')
  else if(e.key==='Escape'&&tab==='downloads'&&!$('task').hidden)showQueue()
  if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();showTab('library');$('query').select()}

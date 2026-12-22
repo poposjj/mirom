@@ -28,7 +28,16 @@
 <main id="library" class="page">
   <aside>
     <div class="side-head">
-      <div class="row modelHead"><h2 id="heading">选择机型</h2><span id="count"></span></div>
+      <div id="brandGuide" hidden>
+        <button id="guideSwitch" aria-label="切换点这里，打开品牌列表">
+          <svg viewBox="0 0 64 26" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3L5 13l11 10M6 13h52"/><path d="M27 4l-10 9 10 9" opacity=".6"/><path d="M38 5l-9 8 9 8" opacity=".3"/>
+          </svg>
+          <span>切换点这里</span>
+        </button>
+        <button id="closeGuide" title="关闭引导" aria-label="关闭引导">×</button>
+      </div>
+      <div class="row modelHead" id="modelHead"><h2 id="heading">选择机型</h2><span id="count"></span></div>
       <label class="search"><i data-i="search"></i><input type="search" id="query" placeholder="搜索机型或代号" aria-label="搜索机型或代号" autocomplete="off"><kbd>Ctrl K</kbd></label>
       <div class="switch"><button id="all" class="on">全部机型</button><button id="stars"><i data-i="star"></i>我的收藏</button></div>
     </div>

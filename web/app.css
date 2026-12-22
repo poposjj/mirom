@@ -30,21 +30,25 @@ kbd{font:11px var(--ui-font);white-space:nowrap;border:1px solid #dce0e6;border-
 .switch button{flex:1;height:31px;border-radius:7px;font-size:13px;color:var(--gray);gap:4px}.switch i{width:14px;height:14px}
 .switch .on{background:white;color:var(--ink);box-shadow:0 1px 3px #0001;font-weight:600}
 #models{padding:0 11px 12px;flex:1}
-.model{width:100%;height:66px;padding:0 12px;justify-content:flex-start;text-align:left;gap:12px;border-radius:10px;margin-bottom:3px}
+.deviceRow{position:relative;margin-bottom:3px}
+.model{width:100%;height:66px;padding:0 43px 0 12px;justify-content:flex-start;text-align:left;gap:12px;border-radius:10px}
+.deviceRow .rowStar{position:absolute;right:5px;top:50%;transform:translateY(-50%);color:#a3acba}
+.rowStar i{display:grid;place-items:center;width:17px;height:17px}
+.rowStar:hover{color:#d88912;background:#ffbd3824}
+.rowStar.filled:hover{background:#ffbc3a30}
 .model:hover,.icon:hover,.plain:hover{background:#edf0f4}
 .model .device{background:#f3f5f8;width:34px;height:40px;display:grid;place-items:center;border-radius:10px;color:#657186;flex:none}
 .device i{width:22px;height:22px}.model.on{background:#fff0e7;color:#c74408}.model.on .device{background:#fff;color:var(--accent)}
 .model span:nth-child(2){display:grid;min-width:0;flex:1}.model b,.model small,.heading h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .model b{font-weight:600;line-height:23px}.model small{color:var(--gray);font-size:12px}.model.on small{color:#a75428}
-.model>i{width:15px;color:#9299a6}.model.on>i{color:var(--accent)}
 .catalog{display:flex;flex-direction:column;flex:1;min-width:0;padding:28px clamp(18px,2.5vw,38px) 0}
 header{min-height:58px}.heading{min-width:0}.heading h1{font-weight:650}
 #code,#filename,#path{color:var(--gray);margin-top:4px;overflow-wrap:anywhere;font-size:13px}
 .icon{border-radius:8px;flex:none;width:32px;height:32px;color:#7a8291}
 .modelTitle{display:flex;align-items:center;gap:7px;min-width:0}
 #fav i{width:21px;height:21px}
-#stars i,#fav i,.model>i{display:grid;place-items:center;line-height:0}
-#stars svg,#fav svg,.model>i svg{display:block}
+#stars i,#fav i{display:grid;place-items:center;line-height:0}
+#stars svg,#fav svg,.rowStar svg{display:block}
 .filled svg{fill:#ffb038;stroke:#e89319}
 .picker,.plain{border:1px solid #dfe3e9;display:inline-flex;align-items:center;border-radius:9px;background:#fff;padding:0 13px;height:37px;font-size:13px;flex:none;gap:8px;font-weight:500}
 .picker{position:relative;min-width:116px;padding:0;max-width:240px}
@@ -161,7 +165,7 @@ pre{font-family:var(--ui-font);max-height:240px;overflow:auto;white-space:pre-wr
 #downloads.floating #task .result{margin-top:7px}
 #downloads.floating #plot{height:clamp(116px,17vh,196px)}
 #fill{transition:width .14s linear}
-@media(max-width:1030px){.model{gap:8px;padding:0 8px}.model small{letter-spacing:-.2px}.model .device{width:30px}}
+@media(max-width:1030px){.model{gap:8px;padding-left:8px;padding-right:39px}.model small{letter-spacing:-.2px}.model .device{width:30px}}
 
 .fresh{display:inline-block;margin:0 4px;padding:1px 5px;border-radius:5px;font:600 11px/16px var(--ui-font);background:#fff0e2;color:#b44109;vertical-align:middle;flex:none}
 .model .fresh{margin:0}

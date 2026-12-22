@@ -56,3 +56,14 @@ nav button.on{background:color-mix(in srgb,var(--brand-color,#f60) 11%,#232734);
 #library .route{font-size:12px;overflow-wrap:anywhere;white-space:normal}
 #syncState{font-size:12px;text-align:right}
 @media(max-height:660px){nav .brand{margin:0;padding:0 0 4px}nav .brand .brandIcon,nav .brand img,nav .brand svg{width:48px;height:48px}}
+/* 首次使用时借用机型标题行。箭头沿水平方向指向左侧品牌按钮。 */
+#brandGuide{height:24px;display:flex;align-items:center;gap:2px;margin-left:-14px}
+#guideSwitch{height:33px;gap:5px;font-size:13px;font-weight:600}
+#guideSwitch svg{width:56px;height:24px;color:#00a7cb;filter:drop-shadow(0 0 4px #25dcff75);animation:guidePoint 1.45s ease-in-out infinite}
+#guideSwitch span{position:relative;overflow:hidden;border:1px solid #33cce5;background:linear-gradient(110deg,#102a43,#1e455e);color:#edfeff;padding:4px 12px;border-radius:8px;box-shadow:0 2px 9px #00b8db30}
+#guideSwitch span:after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 25%,#a4f6ff45 50%,transparent 75%);animation:guideScan 2.3s ease-in-out infinite}
+#closeGuide{width:28px;height:28px;font-size:17px;color:#65758a;border-radius:8px}
+#closeGuide:hover{background:#eef2f6}
+@keyframes guidePoint{0%,100%{transform:translateX(3px)}50%{transform:translateX(-5px)}}
+@keyframes guideScan{0%,15%{transform:translateX(-110%)}80%,100%{transform:translateX(110%)}}
+@media(prefers-reduced-motion:reduce){#guideSwitch svg,#guideSwitch span:after{animation:none}}

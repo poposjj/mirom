@@ -498,6 +498,68 @@ class DesktopTests(unittest.TestCase):
         for f, (payload, _) in self.data.items():
             self.assertEqual((self.folder / f).read_bytes(), payload)
 
+    def test_first_run_guide(self):
+        self.wait("!$('brandGuide').hidden && prefs.brand_guide_seen")
+        self.w.resize(900, 570)
+        pump(120)
+        self.assertTrue(self.js("""(()=>{
+          const a=$('guideSwitch').querySelector('svg').getBoundingClientRect()
+          const b=$('brandButton').getBoundingClientRect(), q=$('query').getBoundingClientRect()
+          return a.left>=b.right && a.top>=b.top && a.bottom<=b.bottom && a.bottom<q.top &&
+            $('closeGuide').getBoundingClientRect().right<q.right+15
+        })()"""))
+        self.js("$('guideSwitch').click()")
+        self.wait("$('brandGuide').hidden && $('brandDialog').open && !$('modelHead').hidden")
+        self.js("$('brandClose').click()")
+        self.shutdown()
+        self.show()
+        self.assertTrue(self.js("$('brandGuide').hidden && prefs.brand_guide_seen"))
+        self.assertTrue(self.js("maker==='xiaomi' && !$('modelHead').hidden"))
+
+    def test_unified_favorites(self):
+        # 从 Beta 1 的代号数组升级。混用共享机型和第三方品牌，切换及重启均不能漏掉。
+        self.shutdown()
+        pref = self.folder/"preferences.json"
+        pref.write_text('{"favorites":["dizi","dizi","@huawei/harmony/HBN-AL00"]}', encoding="utf8")
+        def reopen():
+            self.w = Window(self.folder, snapshot=True)
+            self.w.resize(1150, 790)
+            self.w.show()
+            self.wait("document.body.dataset.ready==='yes' && rows.length")
+        reopen()
+        self.js("all('.pick')[0].click();$('fav').click()")
+        self.wait("prefs.favorites.includes('pudding')")
+        self.js("all('.rowStar')[1].click()")
+        self.wait("prefs.favorites.length===4 && $('fav').classList.contains('filled')")
+        self.assertTrue(self.js("current.code==='pudding' && all('.rowStar.filled').length>=2"))
+        self.js("$('query').value='no_match';$('query').oninput();$('stars').click()")
+        self.wait("favorites && all('.model').length===4 && !$('query').value")
+        self.assertTrue(self.js("all('.rowStar').every(b=>b.classList.contains('filled'))"))
+        self.js("all('.model')[1].click()")
+        self.wait("maker==='huawei' && current?.code==='@huawei/harmony/HBN-AL00' && rows.length")
+        self.assertTrue(self.js("favorites && all('.model').length===4 && cart.size===1"))
+        self.shot("favorites")
+        self.js("$('query').value='红米';$('query').oninput()")
+        self.wait("all('.model').length===1 && all('.model')[0].dataset.code==='dizi'")
+        self.js("$('query').value='';$('query').oninput()")
+        self.js("all('.model')[0].click()")
+        self.wait("maker==='redmi' && current?.code==='dizi' && favorites")
+        self.js("switchBrand('poco')")
+        self.wait("maker==='poco' && models.length && favorites")
+        self.assertTrue(self.js("all('.model').length===4 && all('.model').filter(b=>b.dataset.code==='dizi').length===1"))
+        self.js("$('query').value='pudding';$('query').oninput();all('.model')[0].click()")
+        self.wait("maker==='xiaomi' && current?.code==='pudding' && all('.model').length===1 && rows.length")
+        self.assertTrue(self.js("cart.size===1 && favorites && $('fav').getAttribute('aria-pressed')==='true'"))
+        self.js("$('query').value='';$('query').oninput();all('.rowStar')[1].click()")
+        self.wait("prefs.favorites.length===3 && !prefs.favorites.includes('@huawei/harmony/HBN-AL00')")
+        self.assertTrue(self.js("current.code==='pudding' && $('fav').classList.contains('filled')"))
+        self.shutdown()
+        reopen()
+        self.js("$('stars').click()")
+        self.wait("favorites && all('.model').length===3 && prefs.favorites.includes('dizi')")
+        self.js("$('fav').click()")
+        self.wait("all('.model').length===2 && !prefs.favorites.includes('pudding') && prefs.favorites.includes('dizi')")
+
     def test_brand_switch_and_shared_cart(self):
         # 用随程序分发的目录快照点击十个入口，不向外站发请求。
         self.shutdown()
@@ -632,7 +694,7 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(self.js("activeJobs().every(j=>{const b=all('.qItem').find(x=>x.dataset.group===j.group);return b.innerText.includes(bytes(j.size)) && b.innerText.includes(lineTitle(j.winner))})"))
             self.assertNotIn("按型号查看",self.js("$('jobList').innerText"))
             self.assertNotIn("2 GB",self.js("$('jobList').innerText"))
-            self.shot("mixed-6")
+            self.shot("mixed-archive")
             self.wait("activeJobs().length===1 && activeJobs()[0].row.drive")
             self.wait("!activeJobs().length && past")
         elapsed = time.monotonic() - started
