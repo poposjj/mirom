@@ -1513,7 +1513,14 @@ class Downloader:
                         if self.adaptive and m is not self.adaptive.primary:
                             raise InterruptedError("当前线路已更换")
                         r = conn.getresponse()
+                        # 仅对首次短暂的网关故障执行一次已有的退避重试。明确要求
+                        # 等待的响应不立即重试，403 和内容不符也不走此分支。
+                        if (self.adaptive and att == 1 and r.status in (408, 502, 503, 504)
+                                and r.getheader("Retry-After") is None):
+                            r.close()
+                            raise ConnectionError("HTTP %d，暂时无法读取分片" % r.status)
                         _validate_range(r, pos, e, self.size, m.get("validator"), brand=m.get("brand"))
+                        credit = 0
                         while pos <= e and not self.stop.is_set():
                             # ── 暂停检查 ──
                             #   放在读取循环最内层, 暂停延迟 ≈ 一次 512KB 读 (<1ms)。
@@ -1534,16 +1541,18 @@ class Downloader:
                                 raise InterruptedError("余下区间转交新线路")
                             count = min(READ, e - pos + 1)
                             if self.limiter:
-                                count = min(count, max(1, int(self.limiter.rate / 20)), 65536)
-                                if not self.allow(count):
-                                    break
-                            if self.adaptive and not self.limiter:
-                                # 按已收到的数据记账，慢连接不用等齐 512 KiB 才能刷新进度。
-                                b = r.read1(count)
-                            else:
-                                b = r.read(count)
+                                if not credit:
+                                    credit = min(count, max(1, int(self.limiter.rate / 20)), 65536)
+                                    if not self.allow(credit):
+                                        break
+                                count = min(count, credit)
+                            # 限速时也及时报告已收到的字节。短读沿用剩余配额，
+                            # 避免等待凑满 64 KiB 被误判为停滞，或对同一批字节重复扣费。
+                            b = r.read1(count) if self.adaptive else r.read(count)
                             if not b:
                                 raise IOError("连接提前关闭")
+                            if self.limiter:
+                                credit -= len(b)
                             if self.stop.is_set():
                                 break
                             tw = time.monotonic()

@@ -39,6 +39,26 @@ class Handler(BaseHTTPRequestHandler):
         length = end - start + 1
         assert 0 <= start <= end < len(case.data)
         is_info = end == 1 and start == 0
+        # 限速采样后的第一个未对齐区间。模拟正式传输的短暂故障和持续慢速响应。
+        if start % MB and case.transfer_case and not case.transfer_started:
+            case.transfer_started = True
+            if case.transfer_case == "temporary":
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(case.data)}")
+            self.send_header("Content-Length", str(length))
+            self.send_header("ETag", '"original"')
+            self.end_headers()
+            case.events.append((start, end, tag))
+            for _ in range(10):
+                self.wfile.write(case.data[start:start+1024])
+                start += 1024
+                time.sleep(.41)
+            self.wfile.write(case.data[start:end+1])
+            return
         if not is_info and length == MB and case.sample_case:
             with case.sample_lock:
                 lane = len(case.sample_offsets)
@@ -143,6 +163,8 @@ class AdaptiveTests(unittest.TestCase):
         self.stages, self.measures, self.points, self.errors = [], [], [], []
         self.job = None
         self.sample_case = None
+        self.transfer_case = None
+        self.transfer_started = False
         self.sample_offsets = []
         self.sample_lock = threading.Lock()
         for name, target in (("http_connect", self.connection), ("detect_disk", lambda _: ("ssd", "ssd"))):
@@ -272,6 +294,24 @@ class AdaptiveTests(unittest.TestCase):
         self.assertFalse(self.job.is_alive())
         self.assertFalse(self.job.result["ok"])
         self.assertIn("标识", self.measures[-1]["probe"][0]["err"])
+
+    def test_limited_trickle_does_not_trigger_stall(self):
+        self.setup_file(2*MB+1167)
+        self.transfer_case = "trickle"
+        self.start(2, pool=TransferPool(2))
+        self.finish()
+        self.assertTrue(self.transfer_started)
+        self.assertFalse(any(m["chosen"] and m["chosen"]["reason"] == "stall" for m in self.measures))
+        self.verify_ranges()
+
+    def test_single_route_recovers_from_temporary_503(self):
+        self.setup_file(2*MB+1167)
+        self.transfer_case = "temporary"
+        self.start(2, names=("cdnorg",), pool=TransferPool(2))
+        self.finish()
+        self.assertTrue(self.transfer_started)
+        self.assertEqual(self.points[-1]["retries"], 1)
+        self.verify_ranges()
 
     def test_limits(self):
         for limit, size in ((.01, 23003), (.25, 675117), (2, 9*MB+13)):
