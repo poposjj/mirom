@@ -19,7 +19,8 @@ foreach ($item in @($default, $shortcut, $menuLink, $loginLink, $uninstallKey, $
     if (Test-Path -LiteralPath $item) { throw "验收路径已存在 $item" }
 }
 $null = New-Item -Path $root -ItemType Directory
-$shell = New-Object -ComObject WScript.Shell
+# WScript.Shell 在非中文系统上可能把中文 .lnk 名称或目标转换为空字符串。
+$shell = New-Object -ComObject Shell.Application
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QTWEBENGINE_CHROMIUM_FLAGS = '--disable-gpu'
 
@@ -41,8 +42,16 @@ function Test-InstalledCopy([string]$Directory, [bool]$AutoStart) {
     if ($AutoStart) { $links += $loginLink }
     foreach ($path in $links) {
         if (-not (Test-Path -LiteralPath $path)) { throw "缺少快捷方式 $path" }
-        $link = $shell.CreateShortcut($path)
-        if ($link.TargetPath -ne $exe -or $link.WorkingDirectory -ne $Directory) { throw "快捷方式目标错误 $path" }
+        $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($path))
+        $item = $folder.ParseName([IO.Path]::GetFileName($path))
+        if (-not $item.IsLink) { throw "无法读取快捷方式 $path" }
+        $link = $item.GetLink()
+        $target = [Environment]::ExpandEnvironmentVariables($link.Path)
+        $working = [Environment]::ExpandEnvironmentVariables($link.WorkingDirectory).TrimEnd('\')
+        Write-Host "快捷方式 $path -> $target  工作目录 $working"
+        if ($target -ne $exe -or $working -ne $Directory) {
+            throw "快捷方式与安装目标不符，预期 $exe 和 $Directory"
+        }
     }
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $version) { throw '缺少卸载记录或版本不符' }
     $shot = Join-Path $root "$([guid]::NewGuid()).png"
