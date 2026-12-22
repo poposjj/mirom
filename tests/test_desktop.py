@@ -133,6 +133,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
                       "document.querySelector('.brand img').naturalWidth===128")
             assert js("getComputedStyle(document.querySelector('.get')).fontFamily.includes('Inter Frozen Medium')")
             assert js("getComputedStyle(document.querySelector('.model')).fontFamily.includes('Source Han Sans CN Medium')")
+            assert js("""['#stars','#fav'].every(id=>{
+              const center=e=>{const b=e.getBoundingClientRect();return b.top+b.height/2}
+              const el=document.querySelector(id)
+              return Math.abs(center(el.querySelector('svg'))-center(id==='#fav'?$('name'):el))<1
+            })""")
             print("PASS 两套正文字体和国旗字体均加载，机型、下载按钮字体与小米导航图标有效")
             assert js("location.hostname") == "127.0.0.1"
             assert js("performance.getEntriesByType('resource').every(x=>x.name.startsWith(location.origin+'/'))")

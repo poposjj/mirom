@@ -41,7 +41,10 @@ kbd{font:11px var(--ui-font);white-space:nowrap;border:1px solid #dce0e6;border-
 header{min-height:58px}.heading{min-width:0}.heading h1{font-weight:650}
 #code,#filename,#path{color:var(--gray);margin-top:4px;overflow-wrap:anywhere;font-size:13px}
 .icon{border-radius:8px;flex:none;width:32px;height:32px;color:#7a8291}
-#fav{align-self:flex-start;margin-top:2px}#fav i{width:21px;height:21px}
+.modelTitle{display:flex;align-items:center;gap:7px;min-width:0}
+#fav i{width:21px;height:21px}
+#stars i,#fav i,.model>i{display:grid;place-items:center;line-height:0}
+#stars svg,#fav svg,.model>i svg{display:block}
 .filled svg{fill:#ffb038;stroke:#e89319}
 .picker,.plain{border:1px solid #dfe3e9;display:inline-flex;align-items:center;border-radius:9px;background:#fff;padding:0 13px;height:37px;font-size:13px;flex:none;gap:8px;font-weight:500}
 .picker{position:relative;min-width:116px;padding:0;max-width:240px}
