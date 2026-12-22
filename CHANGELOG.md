@@ -15,6 +15,7 @@
 - 同一线路的两个连接中，单个连接超时不再抹掉另一个连接的成功结果。文件标识、范围或大小不符的线路仍会被排除。
 - 开启总限速后，持续到达的小块数据也会及时更新进度，避免误触发停滞换线。正式传输首次遇到 HTTP 408、502、503 或 504 且来源未要求等待时，先退避重试一次。
 - 下载详情区分部分连接成功、已复用部分分片、超时和 HTTP 错误。代理仍跟随系统，实际速度取决于网络路径和来源限速。
+- 改善中国大陆网络下的下载体验。第三方目录暂时无法访问时，可尝试本地已保存且有完整校验值的厂商直链，下载后核对文件。来源明确拒绝、文件下架、标识冲突及网盘分享均不使用该备用方式。
 - 移除在线状态上报、相关设置和安装选项。旧版管理页和上报服务已停用，历史记录已清除。桌面界面、收藏、下载记录和断点续传保留。
 
 [下载安装程序](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.3/WhiteBear-Downloader-4.0.3-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.3/WhiteBear-Downloader-4.0.3-win64-Setup.exe.sha256) · [对应源码](https://github.com/poposjj/WhiteBear-Downloader/tree/v4.0.3)

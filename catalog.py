@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import tempfile
 from threading import Lock
 import time
@@ -17,10 +18,15 @@ from bs4 import BeautifulSoup
 
 import mirom
 import vendors
+import feeds
 
 SITE = "https://xiaomirom.com"
 INDEX = "/series/"
 MAX_HTML = 12 * 1024 * 1024
+
+
+class SourceUnavailable(ValueError):
+    """目录暂时不可达，与明确的下架、拒绝访问或内容不符分开处理。"""
 
 
 def page_path(value, section):
@@ -185,6 +191,44 @@ class Catalog:
             return record
         return {}
 
+    def download_routes(self, row, seed):
+        """优先实时目录。目录不可达时只复用同一条目且带完整校验值的厂商地址。"""
+        try:
+            return feeds.file_routes(row, self.get)
+        except SourceUnavailable:
+            if row.get("drive") or row.get("external"):
+                raise
+            path, filename = row["page"], row["file"]
+            brand = vendors.vendor(path)
+            key = path + ("|" if path.startswith("@") else "") + filename
+            for record in (self.cached(key), seed.get(key)):
+                data = record.get("data") if isinstance(record, dict) else None
+                if not isinstance(data, dict) or data.get("drive") or data.get("external"):
+                    continue
+                urls = data.get("urls")
+                if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
+                    continue
+                if brand == "xiaomi":
+                    digest = data.get("md5")
+                    prefix = mirom.embedded_hash(filename)
+                    if (not isinstance(digest, str) or not re.fullmatch("[a-fA-F0-9]{32}", digest)
+                            or not prefix or not digest.lower().startswith(prefix.lower())):
+                        continue
+                else:
+                    digest = row.get("sha256")
+                    if (not isinstance(digest, str) or not re.fullmatch("[a-fA-F0-9]{64}", digest)
+                            or data.get("sha256") != digest or type(row.get("exact")) is not int
+                            or row["exact"] <= 0 or data.get("exact") != row["exact"]
+                            or row.get("link_id") and not all(vendors.uid(u) == row["link_id"] for u in urls)):
+                        continue
+                if any(feeds.is_drive(u) for u in urls):
+                    continue
+                mirom.listed_mirrors(urls, filename, brand)
+                verified = (dict(md5=digest) if brand == "xiaomi"
+                            else dict(sha256=digest, exact=row["exact"]))
+                return dict(record, data=dict(urls=urls, local_route=True, **verified))
+            raise
+
     def get(self, path, filename="", fresh=False):
         external = path.startswith("@")
         if external:
@@ -226,6 +270,10 @@ class Catalog:
                     error = f"站点返回 HTTP {exc.code}，请稍后刷新"
                 if old and not (fresh and filename):
                     return dict(old, warning=error)
+                if (isinstance(exc, (OSError, HTTPException))
+                        and not isinstance(getattr(exc, "reason", exc), ssl.SSLError)
+                        and (not isinstance(exc, HTTPError) or exc.code in (502, 503, 504))):
+                    raise SourceUnavailable(error) from exc
                 raise ValueError(error) from exc
             try:
                 save_json(self.file(key), new)

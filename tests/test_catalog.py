@@ -3,7 +3,8 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import catalog as c
@@ -84,6 +85,38 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(store.get(PAGE, FILE)["data"]["urls"], [A, B])
             with self.assertRaises(ValueError):
                 store.get(PAGE, FILE, fresh=True)
+
+    def test_offline_vendor_uses_only_pinned_direct_file(self):
+        seed = c.read_json(Path(__file__).resolve().parents[1] / "web" / "vendors.json")
+        row = next(v for key, record in seed.items() if key.startswith("@vivo/ota/china-")
+                   and isinstance(record["data"], list) for v in record["data"] if v.get("sha256"))
+        with TemporaryDirectory() as d, patch.object(c.vendors, "load_vendor", side_effect=TimeoutError()):
+            store = c.Catalog(d)
+            data = store.download_routes(row, seed)["data"]
+            self.assertTrue(data["local_route"])
+            self.assertEqual(data["sha256"], row["sha256"])
+            self.assertEqual(data["exact"], row["exact"])
+            self.assertFalse(any(c.feeds.is_drive(u) for u in data["urls"]))
+            for change in (dict(sha256=None), dict(exact=1), dict(link_id="other"),
+                           dict(drive="cloud"), dict(external=True)):
+                with self.assertRaises(c.SourceUnavailable):
+                    store.download_routes(dict(row, **change), seed)
+
+    def test_cached_md5_requires_matching_name_and_temporary_outage(self):
+        row = dict(page=PAGE, file=FILE)
+        with TemporaryDirectory() as d:
+            store = c.Catalog(d, Mock(side_effect=TimeoutError()))
+            seed = {PAGE+FILE: dict(data=dict(urls=[A], md5=MD5))}
+            self.assertEqual(store.download_routes(row, seed)["data"]["md5"], MD5)
+            seed[PAGE+FILE]["data"]["md5"] = "a"*32
+            with self.assertRaises(c.SourceUnavailable):
+                store.download_routes(row, seed)
+            seed[PAGE+FILE]["data"]["md5"] = MD5
+            for failure in (ValueError("已下架"), HTTPError(A,403,"拒绝",{},None),
+                            HTTPError(A,404,"下架",{},None), c.ssl.SSLError("证书无效")):
+                store.loader = Mock(side_effect=failure)
+                with self.assertRaises(ValueError):
+                    store.download_routes(row, seed)
 
     def test_corrupt_settings(self):
         with TemporaryDirectory() as d:

@@ -462,7 +462,7 @@ class Bridge(QObject):
     def lookup(self, job):
         try:
             with self.pool:
-                record = feeds.file_routes(job.row,self.store.get)
+                record = self.store.download_routes(job.row, self.seed)
             if record["data"].get("external"):
                 raise ValueError(record["data"]["note"] + "，请在固件库查看来源页")
             data = record["data"]
@@ -483,6 +483,10 @@ class Bridge(QObject):
             self.returned_job.emit((job.id, "done", dict(error=error)))
 
     def launch(self, job, data):
+        if data.get("local_route"):
+            message = "目录暂时不可达，正在检查本地保存的厂商直链，下载后将核对文件校验值"
+            self.post("notice", message=message)
+            self.post("log", id=job.id, line=message)
         urls, md5 = data["urls"], data.get("md5")
         brand = vendors.vendor(job.row["page"])
         lines = M.listed_mirrors(urls, job.row["file"], brand)
