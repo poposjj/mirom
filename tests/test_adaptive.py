@@ -39,6 +39,35 @@ class Handler(BaseHTTPRequestHandler):
         length = end - start + 1
         assert 0 <= start <= end < len(case.data)
         is_info = end == 1 and start == 0
+        if not is_info and length == MB and case.sample_case:
+            with case.sample_lock:
+                lane = len(case.sample_offsets)
+                case.sample_offsets.append(start)
+            if case.sample_case == "early-fail" and lane == 1:
+                time.sleep(.12)
+            if ((case.sample_case in ("mixed", "bad-etag") and lane == 1)
+                    or (case.sample_case == "early-fail" and lane == 0)):
+                if lane == 1:
+                    time.sleep(.12)
+                if case.sample_case == "bad-etag":
+                    self.send_response(206)
+                    self.send_header("ETag", '"different"')
+                else:
+                    self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if case.sample_case == "slow" and lane < 2:
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(case.data)}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("ETag", '"original"')
+                self.end_headers()
+                time.sleep(.16)
+                self.wfile.write(case.data[start:start+4096])
+                time.sleep(.2)
+                self.close_connection = True
+                return
         fail = case.reject and tag == "cdnorg" and not is_info and length > MB // 2
         if fail:
             case.rejected.append((tag, start, end))
@@ -113,6 +142,9 @@ class AdaptiveTests(unittest.TestCase):
         self.events, self.rejected = [], []
         self.stages, self.measures, self.points, self.errors = [], [], [], []
         self.job = None
+        self.sample_case = None
+        self.sample_offsets = []
+        self.sample_lock = threading.Lock()
         for name, target in (("http_connect", self.connection), ("detect_disk", lambda _: ("ssd", "ssd"))):
             p = patch.object(M, name, target)
             p.start()
@@ -194,6 +226,52 @@ class AdaptiveTests(unittest.TestCase):
         self.finish()
         self.verify_ranges()
         self.assertEqual(self.points[-1]["retries"], 0)
+
+    def test_one_valid_sample_survives_sibling_failure(self):
+        self.setup_file(12*MB+33)
+        self.sample_case = "mixed"
+        self.start(names=("cdnorg",))
+        self.finish()
+        self.verify_ranges()
+        row = self.measures[-1]["probe"][0]
+        self.assertTrue(row["ok"])
+        self.assertEqual(row["lanes"], 1)
+        self.assertEqual(self.job.result["sample_bytes"], MB)
+        self.assertEqual(row["sample_failures"], 1)
+
+    def test_slow_prefix_continues_at_first_unwritten_byte(self):
+        self.setup_file(12*MB+33)
+        self.sample_case = "slow"
+        with patch.object(AdaptivePlan, "SAMPLE_WINDOW", .1):
+            self.start(names=("cdnorg",))
+            self.finish()
+        self.assertEqual(len(self.sample_offsets[:2]), 2)
+        got = self.job.result["sample_bytes"]
+        self.assertGreater(got, 0)
+        self.assertLessEqual(got, 8192)
+        for start in self.sample_offsets[:2]:
+            self.assertTrue(any(start < a <= start+4096 for a, b, _ in self.events))
+        self.assertEqual(got+sum(b-a+1 for a,b,_ in self.events if (a,b)!=(0,1)),len(self.data))
+
+    def test_failed_first_sample_allows_second_response(self):
+        self.setup_file(12*MB+33)
+        self.sample_case = "early-fail"
+        self.start(names=("cdnorg",))
+        self.finish()
+        self.verify_ranges()
+        row = self.measures[-1]["probe"][0]
+        self.assertTrue(row["ok"])
+        self.assertFalse(row.get("err"))
+        self.assertEqual(row["sample_failures"], 1)
+
+    def test_conflicting_identity_still_blocks_sampled_route(self):
+        self.setup_file(12*MB+33)
+        self.sample_case = "bad-etag"
+        self.start(names=("cdnorg",))
+        self.job.join(8)
+        self.assertFalse(self.job.is_alive())
+        self.assertFalse(self.job.result["ok"])
+        self.assertIn("标识", self.measures[-1]["probe"][0]["err"])
 
     def test_limits(self):
         for limit, size in ((.01, 23003), (.25, 675117), (2, 9*MB+13)):

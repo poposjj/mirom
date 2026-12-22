@@ -5,30 +5,24 @@
 
 ---
 
+## [4.0.3]
+
+**白熊下载器 4.0.3 正式版 · Windows 64 位**
+
+本版基于 4.0.1，修复在慢速网络下已有下载进度却提示「所有线路均未能读取有效分片」的问题。
+
+- 测速时，线路只要返回符合请求区间的有效数据，就可以保留已收到的部分。后续从第一个未写入的字节继续下载，无需在固定时间内收满 1 MiB。
+- 同一线路的两个连接中，单个连接超时不再抹掉另一个连接的成功结果。文件标识、范围或大小不符的线路仍会被排除。
+- 下载详情区分部分连接成功、已复用部分分片、超时和 HTTP 错误。代理仍跟随系统，实际速度取决于网络路径和来源限速。
+- 移除在线状态上报、相关设置和安装选项。旧版管理页和上报服务已停用，历史记录已清除。桌面界面、收藏、下载记录和断点续传保留。
+
+[下载安装程序](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.3/WhiteBear-Downloader-4.0.3-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.3/WhiteBear-Downloader-4.0.3-win64-Setup.exe.sha256) · [对应源码](https://github.com/poposjj/WhiteBear-Downloader/tree/v4.0.3)
+
+升级前请退出旧版，运行安装程序并选择原安装目录。若仍在使用 4.0.2，建议升级以停止旧客户端的上报请求。
+
 ## [4.0.2]
 
-**白熊下载器 4.0.2 正式版 · Windows 64 位**
-
-[下载 Windows 安装包](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.2/WhiteBear-Downloader-4.0.2-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.2/WhiteBear-Downloader-4.0.2-win64-Setup.exe.sha256) · [源代码](https://github.com/poposjj/WhiteBear-Downloader/tree/v4.0.2)
-
-### 安装与启动
-
-- **首次交互安装默认勾选「同步在线状态」**。开启后，作者可查看随机安装编号、公网 IP、运行状态和时间。安装时可以取消，也可以在「设置 → 在线状态同步」关闭。关闭不影响固件下载。
-- 软件启动时直接进入固件库，没有同步弹窗。开机自启动仍默认关闭。静默安装不改变已有的同步选择，已关闭的同步不会因重装而自动恢复。
-- 升级前请先退出旧版。桌面快捷方式自动创建，收藏、下载记录和原有设置继续保留。
-
-### 同步与隐私
-
-无需注册或绑定 GitHub。安装阶段只在本机记录选择。开启后，软件启动时和运行期间约每分钟向状态服务报到，正常退出时发送通知。连续 3 分钟未收到消息时显示离线。
-
-同步模块不上传硬件序列号、收藏、下载记录或文件路径。在设置中关闭会请求删除记录。管理页只显示最近 24 小时有联系的记录。详见[隐私声明和测试方法](https://github.com/poposjj/WhiteBear-Downloader/blob/v4.0.2/PRIVACY.md)。
-
-## [4.0.2 Beta 1] 源码预览
-
-- 桌面设置新增可选的在线状态同步，默认关闭。明确同意后自动报到，无需登录。
-- 作者可在管理页查看随机安装编号、连接公网 IP、在线状态和时间。关闭同步会请求删除记录。
-- 同一安装的多个窗口合并统计。离线重试在后台执行，不占用下载队列。
-- 公开[在线状态同步隐私声明及核查方法](PRIVACY.md)，可离线检查授权和请求内容。
+保留此历史版本的安装包和源码。该版引入的在线状态同步服务已停用，建议使用 4.0.3 或更新版本。
 
 ## [4.0.1]
 

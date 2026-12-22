@@ -164,6 +164,16 @@ function choose(device,target,fresh=false){
  if(regionCount)$('code').textContent+='（新增 '+regionCount+'）'
  send('versions',{page,fresh:fresh||(epoch>0&&!checkedPages.has(page))})
 }
+function routeIssue(r){
+ const msg=String(r.err||'')
+ if(/HTTP \d+/.test(msg))return msg.match(/HTTP \d+/)[0]
+ if(/超时|timed? ?out|timeout|10060/i.test(msg))return '连接或读取超时'
+ if(/标识|文件大小|文件长度|同一份固件/.test(msg))return '文件信息不符'
+ if(/分片不完整|Content-Range|Content-Length/.test(msg))return '分片异常'
+ if(/getaddrinfo|name resolution|11001/i.test(msg))return '域名解析失败'
+ if(/10054|reset by peer/i.test(msg))return '连接被重置'
+ return '不可用'
+}
 function panel(r){
  const info=routes.get(r.file)
  const cloud=info?.backup?'<button class="text cloudBackup">夸克网盘备用 ↗</button>':''
@@ -176,7 +186,7 @@ function panel(r){
     const job=byFile.get(r.file)
     const test=job?.speed?.find(x=>x.tag===line.tag)
     const best=job?.winner===line.tag
-    const suffix=test?(!test.ok?' · 不可用':test.sampled?' · 分片 '+rate(test.stall_kbps/1024):''):''
+    const suffix=test?(!test.ok?' · '+routeIssue(test):test.sampled?' · 分片 '+rate(test.stall_kbps/1024):''):''
     return '<span class="route '+(best?'best':'')+'" title="'+esc(line.host)+'">'+esc(lineTitle(line.tag)+suffix)+(addedLines.has(routeKey(r.file,line))?badge:'')+'</span>'
   }).join('')
  }
@@ -283,7 +293,7 @@ function start(row,regionPage){
  submitFiles([{page:regionPage,row}])
 }
 function results(){
- const max=Math.max(1,...task.speed.map(s=>s.stall_kbps||0))
+ const max=Math.max(1,...task.speed.map(s=>s.ok?s.stall_kbps||0:0))
  const lines=task.lines||routes.get(task.row.file)?.routes||[]
  const saved=task.speed.reduce((n,v)=>n+(v.sampled||0),0)
  const measured=task.speed.filter(v=>v.sampled||!v.ok).length
@@ -291,9 +301,10 @@ function results(){
  $('winner').textContent=task.winner?'已选用 '+lineTitle(task.winner):task.done?'':measured+' / '+lines.length+' 已测'
  $('results').innerHTML=lines.map(line=>{
    const r=task.speed.find(v=>v.tag===line.tag)
-   let value=r&&!r.ok?(r.err?.match(/HTTP \d+/)?.[0]||'不可用'):r?.sampled?rate(r.stall_kbps/1024):(task.done||task.winner?'未采样':'检测中…')
-   const sample=r?.sampled?'<small title="分片请求速度，含建立连接的时间，扣除等待限速配额的时间">'+r.lanes+' 连接采样</small>':''
-   const good=task.winner===line.tag
+   const value=r&&!r.ok?routeIssue(r):r?.sampled?rate(r.stall_kbps/1024):(task.done||task.winner?'未采样':'检测中…')
+   const label=r?.sample_failures?'部分连接成功':r?.partial_sample?'已复用部分分片':r?.lanes+' 连接采样'
+   const sample=r?.ok&&r.sampled?'<small title="分片请求速度，含建立连接的时间，扣除等待限速配额的时间">'+esc(label)+'</small>':''
+   const good=task.winner===line.tag&&r?.ok!==false
    return '<div class="result '+(good?'good':'')+'" title="'+esc(r?.err||line.host)+'"><span>'+esc(lineTitle(line.tag))+(addedLines.has(routeKey(task.row.file,line))?badge:'')+(good?'　✓':'')+sample+'</span><div class="bar"><div style="width:'+(r?.ok&&r.sampled?r.stall_kbps/max*100:0)+'%"></div></div><span>'+esc(value)+'</span></div>'
  }).join('')||'暂未取得可用线路'
 }
@@ -320,11 +331,6 @@ function message(raw){
  const e=JSON.parse(raw)
  switch(e.type){
  case 'cloudChecked':finishCloud(e.direct);break
- case 'presence':
-   $('presenceToggle').checked=e.enabled
-   $('presenceToggle').disabled=!e.available
-   $('presenceState').textContent=e.status
-   break
  case 'init':
    prefs=e.prefs
    countries=e.countries||{}
@@ -579,23 +585,6 @@ $('cancel').onclick=()=>send('cancel',{id:task.id})
 $('retry').onclick=()=>submitFiles([{retry:task.id,page:task.page,row:task.row}])
 for(const id of ['reset','folder'])$(id).onclick=()=>send(id)
 all('.open').forEach(b=>b.onclick=()=>send('open',{id:!$('task').hidden&&tab!=='settings'?task?.id:null}))
-function presenceDialog(ask){
- $('presenceAgree').hidden=!ask
- $('presenceBack').textContent=ask?'暂不开启':'知道了'
- $('presenceDialog').showModal()
-}
-$('presenceToggle').onchange=()=>{
- if($('presenceToggle').checked){
-   $('presenceToggle').checked=false
-   presenceDialog(true)
- }else send('presence',{enabled:false})
-}
-$('presenceInfo').onclick=()=>presenceDialog(false)
-$('presenceBack').onclick=()=>$('presenceDialog').close()
-$('presenceAgree').onclick=()=>{
- $('presenceDialog').close()
- send('presence',{enabled:true})
-}
 $('limiter').onchange=()=>{
  $('limitRow').hidden=!$('limiter').checked
  if(!$('limiter').checked)send('limit',{value:0})

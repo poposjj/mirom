@@ -97,6 +97,9 @@ class Connections:
 
 
 class AdaptivePlan:
+    # A time budget for measuring, not a minimum throughput requirement.
+    SAMPLE_WINDOW = 2.5
+
     def __init__(self, alive, expected, measure, publish, result):
         self.measure, self.publish, self.result = measure, publish, result
         self.rows = {v["tag"]: v for v in measure["probe"]}
@@ -163,9 +166,18 @@ class AdaptivePlan:
             M._validate_range(resp, start, end, dl.size, mirror.get("validator"), brand=mirror.get("brand"))
             data = bytearray()
             while len(data) < end - start + 1:
-                if dl.stop.is_set() or time.monotonic() - begin > 8:
-                    raise TimeoutError("分片响应超时")
-                block = resp.read1(min(65536, end - start + 1 - len(data)))
+                if dl.stop.is_set():
+                    raise InterruptedError("已停止")
+                # After verifying the range, keep any contiguous prefix from a slow source.
+                # A connection without a first byte is still bounded by the socket timeout.
+                if data and time.monotonic() - begin >= AdaptivePlan.SAMPLE_WINDOW:
+                    break
+                try:
+                    block = resp.read1(min(65536, end - start + 1 - len(data)))
+                except TimeoutError:
+                    if data:
+                        break
+                    raise
                 if not block:
                     raise M.RangeError("分片不完整")
                 data.extend(block)
@@ -189,9 +201,18 @@ class AdaptivePlan:
                 try:
                     ready.put((job, self._fetch(dl, job), None))
                 except Exception as exc:
-                    ready.put((job, None, str(exc)[:120]))
+                    # A second connection may time out even on a working route. A conflicting
+                    # ETag/range/body format still disqualifies the route in either arrival order.
+                    reason = (str(exc) or type(exc).__name__)[:120]
+                    invalid = (isinstance(exc, M.RangeError) and not reason.startswith("HTTP ")
+                               and reason != "分片不完整")
+                    if isinstance(exc, TimeoutError):
+                        reason = "连接或读取超时"
+                    ready.put((job, None, (reason, invalid)))
 
         samples = defaultdict(list)
+        invalid_routes = set()
+        outstanding = Counter(m["tag"] for m, *_ in jobs)
         count = min(len(jobs), dl.max_conns, 10)
         if dl.limiter:
             count = min(count, max(1, int(dl.limiter.rate / M.MB * 2 / self.sharing)))
@@ -214,25 +235,40 @@ class AdaptivePlan:
                         continue
                     pending -= 1
                     row = self.rows[m["tag"]]
+                    parts = samples[m["tag"]]
+                    outstanding[m["tag"]] -= 1
                     if error:
                         dl.q.appendleft((start, last))
-                        row.update(ok=False, err=error)
-                        M.log("分片测速失败，区间已交还队列 %s %s" % (m["tag"], error))
+                        reason, invalid = error
+                        row["sample_failures"] = row.get("sample_failures", 0) + 1
+                        if invalid:
+                            invalid_routes.add(m["tag"])
+                        if invalid or (not parts and not outstanding[m["tag"]] and m["tag"] not in invalid_routes):
+                            row.update(ok=False, err=reason)
+                        M.log("分片测速失败，区间已交还队列 %s %s" % (m["tag"], reason))
                     else:
                         data, begin, finish = response
                         fh.seek(start)
                         if fh.write(data) != len(data):
                             raise OSError("测速分片写入不完整")
-                        if end == last:
-                            dl._mark(start, end)
+                        next_byte = start + len(data)
+                        if next_byte == last + 1:
+                            dl._mark(start, last)
                         else:
-                            dl.q.appendleft((end + 1, last))
+                            # Partial units are never in the resume bitmap until the suffix lands.
+                            dl.q.appendleft((next_byte, last))
+                            if next_byte <= end:
+                                row["partial_sample"] = True
+                                M.log("慢线路 %s 已保留 %s，从字节 %d 继续" %
+                                      (m["tag"], M.human(len(data)), next_byte))
                         dl.ctr.add(len(data))
                         dl.written += len(data)
                         dl.last_write = time.monotonic()
                         dl.per[m["tag"]] = dl.per.get(m["tag"], 0) + len(data)
                         self.reused += len(data)
-                        parts = samples[m["tag"]]
+                        if m["tag"] not in invalid_routes:
+                            row["ok"] = True
+                            row.pop("err", None)
                         parts.append((len(data), begin, finish))
                         span = max(p[2] for p in parts) - min(p[1] for p in parts)
                         total = sum(p[0] for p in parts)
@@ -270,7 +306,7 @@ class AdaptivePlan:
         if not ranked:
             reasons = [self.rows[m["tag"]].get("err") for m in self.sources]
             self.result["error"] = (reasons[0] if len(reasons)==1 and reasons[0]
-                                    else "所有线路均未能读取有效分片，请稍后重试")
+                                    else "未找到可继续下载的线路，请查看下方分片测速和任务日志")
             return False
         self.sources, self.primary = ranked, ranked[0]
         cap = self.cap

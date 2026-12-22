@@ -44,11 +44,10 @@ Name: "zhcn"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Messages]
 SelectDirLabel3=白熊下载器将安装到以下文件夹。安装完成后，桌面会自动添加快捷方式。
-SelectTasksLabel2=桌面快捷方式会自动创建。下列选项均可取消。之前已关闭的在线同步不会因重装而开启，可在软件设置中重新开启。
+SelectTasksLabel2=安装程序会为所有用户创建桌面快捷方式。默认不随系统启动，可在下方选择是否启用。
 
 [Tasks]
 Name: "autostart"; Description: "登录 Windows 时自动启动白熊下载器（所有用户）"; Flags: unchecked
-Name: "presence"; GroupDescription: "在线统计（仅当前用户，可在设置中关闭）"; Description: "同步在线状态，允许作者查看公网 IP、随机安装编号和使用时间"
 
 [Files]
 Source: "..\dist\白熊下载器\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -62,7 +61,4 @@ Name: "{commonprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{
 Name: "{commonstartup}\{#AppName}（登录时启动）"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: autostart
 
 [Run]
-; Only record a visible install choice in the original user's profile. No network requests here.
-Filename: "{app}\{#AppExe}"; Parameters: "--setup-presence on"; Tasks: presence; Flags: runasoriginaluser skipifsilent waituntilterminated
-Filename: "{app}\{#AppExe}"; Parameters: "--setup-presence off"; Tasks: not presence; Flags: runasoriginaluser skipifsilent waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "启动白熊下载器"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked

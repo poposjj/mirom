@@ -18,7 +18,6 @@ from PySide6.QtWidgets import QApplication
 from desktop import Window, downloads_dir, REFERENCES, QDesktopServices
 from catalog import INDEX, Catalog
 import mirom as M
-from presence import record_setup_choice
 
 app = QApplication(["desktop_test"])
 payload = bytes(range(256)) * 49152 + b"test-end"
@@ -107,15 +106,7 @@ def fixture(path, name="", fresh=False):
 with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     folder = Path(tmp)
-    record_setup_choice(folder, True)
     w = Window(folder)
-    reports = []
-
-    def fake_presence(key, run, event):
-        reports.append(event)
-        return dict(ok=True, name="白熊 1234-567890", ipAvailable=True)
-
-    w.bridge.presence.transport = fake_presence
     w.bridge.seed = {}
     assert w.bridge.prefs["folder"] == downloads_dir()
     w.bridge.prefs.update(folder=tmp, limit=2)
@@ -137,10 +128,6 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         with patch.object(M, "http_connect", connection), patch.object(M, "detect_disk",
                                                                        return_value=("ssd", "SSD")):
             wait("document.body.dataset.ready==='yes'")
-            wait("$('presenceToggle').checked && $('presenceState').textContent.includes('已同步')")
-            assert js("!document.querySelector('dialog[open]') && !$('brandGuide').hidden")
-            assert reports == ["online"]
-            print("PASS 按安装页选择自动同步，没有启动弹窗，保留品牌引导")
             version = M.VERSION + (f" Beta {M.BETA_NUMBER}" if M.BETA_NUMBER else "")
             assert w.windowTitle() == f"白熊下载器  {version}  ·  作者QQ:2170209550(周六、日上线)"
             assert w.windowHandle().title() == w.windowTitle()
@@ -171,25 +158,6 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             w.resize(900, 570)
             js("document.querySelector('nav [data-tab=settings]').click()")
             wait("!$('settings').hidden && $('contactQQ').textContent==='2170209550'")
-            js("$('presenceToggle').click()")
-            wait("$('presenceState').textContent.includes('已移除')")
-            assert reports == ["online", "erase"]
-            reports.clear()
-            wait("!$('presenceToggle').disabled && !$('presenceToggle').checked")
-            js("$('presenceInfo').click()")
-            wait("$('presenceDialog').open && $('presenceAgree').hidden")
-            js("$('presenceBack').click();$('presenceToggle').click()")
-            wait("$('presenceDialog').open && !$('presenceAgree').hidden && !$('presenceToggle').checked")
-            assert js("$('presenceDialog').scrollWidth===$('presenceDialog').clientWidth")
-            js("$('presenceBack').click()")
-            assert not reports and json.loads((folder / "presence.json").read_text()) == {"enabled": False}
-            js("$('presenceToggle').click();$('presenceAgree').click()")
-            wait("$('presenceToggle').checked && $('presenceState').textContent.includes('白熊 1234-567890')")
-            assert reports == ["online"] and (folder / "presence.json").is_file()
-            js("$('presenceToggle').click()")
-            wait("!$('presenceToggle').checked && $('presenceState').textContent.includes('已移除')")
-            assert reports == ["online","erase"] and json.loads((folder / "presence.json").read_text()) == {"enabled": False}
-            print("PASS 关闭时清除凭据并请求删除，查看或取消不报到，主动重开后显示编号")
             assert js("$('aboutVer').textContent") == f"v{version}"
             assert js("$('contact').innerText.includes('侵权联系') && !$('contact').innerText.includes('电话')")
             js("$('references').querySelector('summary').click()")
@@ -257,6 +225,17 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             assert all(tag == "cdnorg" for tag, a, b in requests if b-a+1 >= M.MB)
             assert js("$('reuse').textContent.includes('已计入下载')")
             assert js("document.querySelectorAll('.result').length") == 3
+            assert js("""(()=>{
+              const before=task.speed
+              try{
+                task.speed=before.map((r,i)=>i===0?{...r,ok:false,err:'timed out'}:
+                   {...r,ok:true,sampled:4096,lanes:1,stall_kbps:10,partial_sample:true,sample_failures:i===1?1:0})
+                results()
+                const text=$('results').innerText
+                return ['连接或读取超时','部分连接成功','已复用部分分片'].every(s=>text.includes(s))
+                    && routeIssue({err:'HTTP 403，未收到请求的分段数据'})==='HTTP 403'
+              }finally{task.speed=before;results()}
+            })()""")
             js("showTab('settings'); $('limit').value='0.25';$('saveLimit').click()")
             wait("prefs.limit===0.25")
             data = json.loads((folder / "preferences.json").read_text(encoding="utf8"))

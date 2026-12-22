@@ -20,7 +20,6 @@ mirom_crash.log
 mirom_diag.txt
 .mirom_tune.json
 .mirom_gui.json
-presence.json
 
 # 下载下来的固件 (体积巨大)
 *.tgz
