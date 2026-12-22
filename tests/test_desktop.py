@@ -90,7 +90,10 @@ def wait(condition, timeout=15):
 
 def fixture(path, name="", fresh=False):
     if path == INDEX:
-        data = [dict(name="测试机型", code="test", regions=[dict(page=page, name="国行版")])]
+        data = [dict(name="测试机型", code="test", regions=[
+            dict(page=page, name="国行版"),
+            dict(page="/rom/test-taiwan/", name="台湾版 (台版) (TW)"),
+        ])]
     elif path == page:
         data = [dict(page=detail, file=filename, version="OS4.0.6.0.XPCCNXM", kind="recovery",
                      date="2026-01-01", android="17", size="12 MB", channel="稳定版")]
@@ -140,6 +143,15 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
               return Math.abs(center(el.querySelector('svg'))-center(id==='#fav'?$('name'):el))<1
             })""")
             print("PASS 两套正文字体和国旗字体均加载，机型、下载按钮字体与小米导航图标有效")
+            assert js("""(() => {
+              const [cn,tw]=$('region').options
+              return cn.value==='/rom/test-china/' && tw.value==='/rom/test-taiwan/' &&
+                     cn.textContent.trim()==='🇨🇳  中国（国行）' &&
+                     tw.textContent.trim()==='🇨🇳  中国台湾' &&
+                     ['TW','tw','台湾','中国台湾'].every(s=>regionText(s)===tw.textContent) &&
+                     regionText('日本版')==='🇯🇵  日本'
+            })()""")
+            print("PASS 中国台湾与国行均显示五星红旗，固件目录地址保持独立，其他地区旗帜不变")
             assert js("location.hostname") == "127.0.0.1"
             assert js("performance.getEntriesByType('resource').every(x=>x.name.startsWith(location.origin+'/'))")
             assert js("document.querySelectorAll('.route').length") == 3

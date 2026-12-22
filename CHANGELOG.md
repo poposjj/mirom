@@ -7,7 +7,13 @@
 
 ## [4.0.1]
 
-地区选择器中的「中国台湾」改为显示五星红旗。保留原有地区代码、固件列表和下载线路。
+**白熊下载器 4.0.1 正式版 · Windows 64 位**
+
+地区选择器中的「中国台湾」改为显示五星红旗。原有地区代码、固件列表和下载线路保持不变。选择固件时仍需核对设备型号和地区版本。
+
+[下载安装程序](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.1/WhiteBear-Downloader-4.0.1-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.1/WhiteBear-Downloader-4.0.1-win64-Setup.exe.sha256) · [对应源码](https://github.com/poposjj/WhiteBear-Downloader/tree/v4.0.1)
+
+升级前请退出正在运行的白熊下载器，运行安装包并选择原安装目录。
 
 ## [4.0.0]
 

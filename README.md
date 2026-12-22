@@ -6,7 +6,7 @@
 
 **支持 MiRom 高速下载，一站查找并下载小米、一加、OPPO、vivo、华为等品牌的安卓固件包。**
 
-[**下载 Windows 64 位安装包 · 4.0.0**](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe)　·　[校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)　·　[正式版说明](https://github.com/poposjj/WhiteBear-Downloader/releases/tag/v4.0.0)
+[**下载 Windows 64 位安装包 · 4.0.1**](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.1/WhiteBear-Downloader-4.0.1-win64-Setup.exe)　·　[校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.1/WhiteBear-Downloader-4.0.1-win64-Setup.exe.sha256)　·　[正式版说明](https://github.com/poposjj/WhiteBear-Downloader/releases/tag/v4.0.1)
 
 [固件覆盖](#各品牌可以下载什么)　·　[快速上手](#使用)　·　[常见问题](#常见问题)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/WhiteBear-Downloader/issues/new/choose)
 
@@ -16,13 +16,13 @@
 | :---: | :---: | :---: |
 | 跨品牌共用收藏夹和下载清单 | 按机型、代号、地区和版本查找 | 自动测速选线，按实际网速调整 |
 
-> 机型记录数来自 4.0.0 随包目录，包含不同型号和公开存档。可下载的版本以来源当前提供的文件为准。连接上限由所有任务共享。
+> 机型记录数来自 4.0.1 随包目录，包含不同型号和公开存档。可下载的版本以来源当前提供的文件为准。连接上限由所有任务共享。
 
 ![白熊下载器的小米固件库，可按机型、地区和版本筛选卡刷包与线刷包](assets/screenshot.png)
 
 ## MiRom 高速下载
 
-以小米 17（`pudding`）为例，4.0.0 随包目录列出 **8 个地区**。选中国行版 `OS4.0.6.0.XPCCNXM` 卡刷包，就能看到 BigOTA、BN、CDN 原站、阿里云、HugeOTA **5 条候选线路**。点一次「下载」，白熊会完成选线和加速。
+以小米 17（`pudding`）为例，4.0.1 随包目录列出 **8 个地区**。选中国行版 `OS4.0.6.0.XPCCNXM` 卡刷包，就能看到 BigOTA、BN、CDN 原站、阿里云、HugeOTA **5 条候选线路**。点一次「下载」，白熊会完成选线和加速。
 
 - **自动选线**　先检查哪些线路能返回所需分片，再用文件的不同部分测速。成功的测速分片直接写入文件，后续跳过这些字节。
 - **并行下载**　根据网速、磁盘和剩余文件大小调整连接数。单条直链支持分段时，也能用多个连接同时下载。
@@ -32,7 +32,7 @@
 
 ## 各品牌可以下载什么
 
-| 品牌 | 4.0.0 机型记录 | 可查找的资源 |
+| 品牌 | 4.0.1 机型记录 | 可查找的资源 |
 | --- | ---: | --- |
 | 小米、REDMI、POCO | 333 | XiaomiROM 收录的国行、全球版及其他地区卡刷包、线刷包和历史版本 |
 | 一加、OPPO、真我 realme | 340 | 多个来源的系统包、地区版本和部分海外历史固件 |
