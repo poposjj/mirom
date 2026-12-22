@@ -89,7 +89,7 @@
   包类型和起始版本，并提前备份数据。在「设置」底部展开「引用站点」可查看固件来源。
   如有侵权问题，请提供页面链接、相关内容和权属说明。
   作者QQ:2170209550(周六、日上线)
-项目  https://github.com/poposjj/mirom
+项目  https://github.com/poposjj/WhiteBear-Downloader
 目录  见设置页的引用站点和固件库内的来源标注。
 国旗  Twemoji Country Flags，许可见 _internal/web/fonts/flags-LICENSE.md
 

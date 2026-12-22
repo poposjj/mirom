@@ -9,7 +9,7 @@
 
 **白熊下载器 4.0.0 正式版 · Windows 64 位**
 
-[下载安装程序](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)
+[下载安装程序](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)
 
 ### 安装和升级
 
@@ -30,7 +30,7 @@
 
 各地区和版本以来源实际公开的内容为准。部分网盘有登录或配额限制，华为和荣耀部分资源为独立组件。刷机前请核对机型、地区、起始版本和包类型，并备份数据。
 
-[使用说明和截图](https://github.com/poposjj/mirom/blob/v4.0.0/README.md) · [反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[使用说明和截图](https://github.com/poposjj/WhiteBear-Downloader/blob/v4.0.0/README.md) · [反馈问题](https://github.com/poposjj/WhiteBear-Downloader/issues/new/choose)
 
 ## [4.0.0-beta.2]
 
@@ -61,7 +61,7 @@
 
 第三方存档的地区和大小可能缺失或经过取整。部分网盘需要确认，遇到登录或配额限制时无法直下。华为、荣耀直链覆盖仍有限，刷机前请核对型号、地区、包类型及起始版本并备份数据。
 
-[查看说明和截图](https://github.com/poposjj/mirom/blob/v4.0.0-beta.2/README.md) · [反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[查看说明和截图](https://github.com/poposjj/WhiteBear-Downloader/blob/v4.0.0-beta.2/README.md) · [反馈问题](https://github.com/poposjj/WhiteBear-Downloader/issues/new/choose)
 
 ## [4.0.0-beta.1]
 
@@ -95,7 +95,7 @@ MiRom 更名为白熊下载器，版本号保持 4.0.0。程序图标上方的�
 - 华为直连目前覆盖 Pura 70 Pro 和 Mate 80 的部分组件，荣耀覆盖 100 Pro、90 GT、X50、400 的部分组件。单个系统、地区或预装组件不能当作独立整包使用。
 - 网盘可用性受地区和配额影响。第三方收录和厂商完整发布范围可能不同。请核对型号、地区和增量包的起始版本。软件只下载文件。
 
-[查看详细说明和截图](https://github.com/poposjj/mirom/blob/v4.0.0-beta.1/README.md) · [反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[查看详细说明和截图](https://github.com/poposjj/WhiteBear-Downloader/blob/v4.0.0-beta.1/README.md) · [反馈问题](https://github.com/poposjj/WhiteBear-Downloader/issues/new/choose)
 
 ## [3.0.0]
 
@@ -137,7 +137,7 @@ MiRom 更名为白熊下载器，版本号保持 4.0.0。程序图标上方的�
 
 换用白熊抱着 Mi 图标的应用标识，内置 Inter Frozen Medium 和思源黑体 CN Medium。标题栏显示 **作者QQ:2170209550(周六、日上线)**。左侧新增支付宝和微信捐赠入口，所有功能免费使用。
 
-感谢大家反馈下载停滞、速度突跳和批量任务体验问题。遇到异常时，可在 [Issues](https://github.com/poposjj/mirom/issues) 附上机型、地区、版本号及相关任务日志，请先隐去个人信息。
+感谢大家反馈下载停滞、速度突跳和批量任务体验问题。遇到异常时，可在 [Issues](https://github.com/poposjj/WhiteBear-Downloader/issues) 附上机型、地区、版本号及相关任务日志，请先隐去个人信息。
 
 ## [2.0.0]
 

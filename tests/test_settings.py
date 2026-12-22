@@ -580,10 +580,10 @@ try:
     chk("REPO_URL 不是占位符",
         G.REPO_URL.rstrip("/") != "https://github.com", G.REPO_URL)
     chk("REPO_URL 指向真实仓库",
-        "poposjj/mirom" in G.REPO_URL, G.REPO_URL)
+        "poposjj/WhiteBear-Downloader" in G.REPO_URL, G.REPO_URL)
     for nm, u in (("README_URL", G.README_URL), ("ISSUES_URL", G.ISSUES_URL),
                   ("RELEASES_URL", G.RELEASES_URL)):
-        chk("%s 指向仓库内页面" % nm, "poposjj/mirom" in u, u)
+        chk("%s 指向仓库内页面" % nm, "poposjj/WhiteBear-Downloader" in u, u)
     chk("issues 地址正确", G.ISSUES_URL.endswith("/issues/new"), G.ISSUES_URL)
     chk("releases 地址正确", G.RELEASES_URL.endswith("/releases"), G.RELEASES_URL)
 

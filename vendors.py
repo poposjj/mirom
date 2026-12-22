@@ -101,7 +101,7 @@ class Redirects(HTTPRedirectHandler):
 def fetch_public(url):
     if not safe_page(url):
         raise ValueError("无效的固件目录")
-    req = Request(url, headers={"User-Agent": "MiRom/4.0 (+https://github.com/poposjj/mirom)",
+    req = Request(url, headers={"User-Agent": "MiRom/4.0 (+https://github.com/poposjj/WhiteBear-Downloader)",
                                 "Accept-Encoding": "identity"})
     handlers = [Redirects()]
     if url.startswith(feeds.HONOR):

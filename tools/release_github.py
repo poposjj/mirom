@@ -25,7 +25,7 @@ from _console import force_utf8      # noqa: E402
 force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "poposjj/mirom"
+REPO = "poposjj/WhiteBear-Downloader"
 sys.path.insert(0, ROOT)
 from mirom import BETA_NUMBER, VERSION
 BETA = "--beta" in sys.argv

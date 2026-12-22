@@ -841,7 +841,7 @@ def expand_mirrors(info, extra_hosts=(), include_dead=False):
 
 # ─────────────────────────── HTTP 层 ───────────────────────────
 def _headers(mirror, rng=None):
-    agent = f"MiRom/{VERSION} (+https://github.com/poposjj/mirom)" if mirror.get("brand") else UA
+    agent = f"MiRom/{VERSION} (+https://github.com/poposjj/WhiteBear-Downloader)" if mirror.get("brand") else UA
     h = {"User-Agent": agent, "Accept-Encoding": "identity", "Connection": "keep-alive"}
     if mirror.get("referer"):
         h["Referer"] = mirror["referer"]

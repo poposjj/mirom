@@ -149,7 +149,7 @@ class SiteRedirects(HTTPRedirectHandler):
 
 
 def fetch(path, old):
-    headers = {"User-Agent": "mirom/" + mirom.VERSION + " (+https://github.com/poposjj/mirom)",
+    headers = {"User-Agent": "mirom/" + mirom.VERSION + " (+https://github.com/poposjj/WhiteBear-Downloader)",
                "Accept": "text/html", "Accept-Encoding": "identity"}
     if old.get("etag"):
         headers["If-None-Match"] = old["etag"]

@@ -30,6 +30,11 @@ from _console import force_utf8      # noqa: E402
 force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 
 OWNER_FALLBACK = "poposjj"
+DESCRIPTION = (
+    "White Bear Downloader · 白熊下载器（支持 MiRom 高速下载）｜"
+    "汇集小米、REDMI、POCO、一加、OPPO、真我、vivo、iQOO、华为、荣耀的安卓固件，"
+    "支持多地区版本检索、自动测速选线、分片加速、断点续传和跨品牌批量下载。"
+)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 要上传的文件 (相对仓库根 -> 本地路径)
@@ -142,7 +147,7 @@ def call(method, path, body=None, ok=(200, 201, 204), retries=3):
 
 def main():
     args = sys.argv[1:]
-    repo = "mirom"
+    repo = "WhiteBear-Downloader"
     private = False
     dry = False
     if "--repo" in args:
@@ -189,7 +194,7 @@ def main():
         print("\n  仓库不存在, 创建中...")
         r = call("POST", "/user/repos", {
             "name": repo,
-            "description": "小米 ROM 官方下载加速器 —— 把 1MB/s 的龟速下载变成 100MB/s  by poposjj",
+            "description": DESCRIPTION,
             "private": bool(private),
             "has_issues": True,
             "has_wiki": False,
@@ -242,7 +247,7 @@ def main():
              {"tree": tree, "base_tree": parent["tree"]["sha"]})
     sys.path.insert(0, ROOT)
     from mirom import VERSION
-    cbody = {"message": "mirom %s  by poposjj" % VERSION, "tree": t["sha"]}
+    cbody = {"message": "白熊下载器 %s  by poposjj" % VERSION, "tree": t["sha"]}
     if parents:
         cbody["parents"] = parents
     c = call("POST", "/repos/%s/%s/git/commits" % (owner, repo), cbody)
@@ -260,7 +265,7 @@ def main():
     # 8) 补上仓库元信息 (主题标签 + 主页)
     try:
         call("PATCH", "/repos/%s/%s" % (owner, repo), {
-            "description": "小米 ROM 官方下载加速器 —— 把 1MB/s 的龟速下载变成 100MB/s  by poposjj",
+            "description": DESCRIPTION,
             "homepage": "https://github.com/%s/%s" % (owner, repo),
             "has_issues": True,
         })

@@ -1,9 +1,9 @@
 blank_issues_enabled: false
 contact_links:
   - name: 使用问题 / 不知道怎么用
-    url: https://github.com/poposjj/mirom/blob/main/docs/使用说明.txt
+    url: https://github.com/poposjj/WhiteBear-Downloader/blob/main/docs/使用说明.txt
     about: 查看安装、固件检索、下载清单和续传说明
 
   - name: 下载太慢 / 卡住不动
-    url: https://github.com/poposjj/mirom#常见问题
+    url: https://github.com/poposjj/WhiteBear-Downloader#常见问题
     about: 了解测速与下载速度的差异、线路异常和断点续传

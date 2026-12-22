@@ -6,9 +6,9 @@
 
 **支持 MiRom 高速下载，一站查找并下载小米、一加、OPPO、vivo、华为等品牌的安卓固件包。**
 
-[**下载 Windows 64 位安装包 · 4.0.0**](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe)　·　[校验文件](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)　·　[正式版说明](https://github.com/poposjj/mirom/releases/tag/v4.0.0)
+[**下载 Windows 64 位安装包 · 4.0.0**](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe)　·　[校验文件](https://github.com/poposjj/WhiteBear-Downloader/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)　·　[正式版说明](https://github.com/poposjj/WhiteBear-Downloader/releases/tag/v4.0.0)
 
-[固件覆盖](#各品牌可以下载什么)　·　[快速上手](#使用)　·　[常见问题](#常见问题)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[固件覆盖](#各品牌可以下载什么)　·　[快速上手](#使用)　·　[常见问题](#常见问题)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/WhiteBear-Downloader/issues/new/choose)
 
 </div>
 

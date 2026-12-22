@@ -45,10 +45,10 @@ APP_TITLE = "小米 ROM 下载加速器"
 #   之前这里是 REPO_URL = "https://github.com/" 和 README_URL = REPO_URL + "#readme"
 #   ——纯占位符: 点「使用说明」只会打开 GitHub 首页, 「常见问题」的锚点也是假的,
 #   用户点完一脸茫然, 只会觉得"帮助菜单是坏的"。现在指向真实仓库。
-REPO_URL = "https://github.com/poposjj/mirom"
+REPO_URL = "https://github.com/poposjj/WhiteBear-Downloader"
 # ⚠ README_URL 必须是【不带任何 fragment 的裸地址】。
 #   第一版写成 REPO_URL + "#readme" 之后, 再拼 "#三常见问题" 就变成了
-#     https://github.com/poposjj/mirom#readme#三常见问题
+#     https://github.com/poposjj/WhiteBear-Downloader#readme#三常见问题
 #   —— 两个 # 片段, 浏览器只认第一个, 点「常见问题」永远停在页首。
 #   要页首锚点的话用 README_TOP。
 README_URL = REPO_URL
@@ -67,7 +67,7 @@ ANCHOR_BG = "#这些结论是怎么来的"
 ANCHOR_STRUCT = "#项目结构"
 ANCHOR_BUILD = "#打包"
 # 检查更新用: 仓库名 + API
-REPO_SLUG = "poposjj/mirom"
+REPO_SLUG = "poposjj/WhiteBear-Downloader"
 WIN_W, WIN_H = 1280, 860
 
 # ═══════════════════════════ 公告栏内容 ═══════════════════════════
