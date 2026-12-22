@@ -92,6 +92,7 @@ FILES = [
     "tools/打包.bat",
     "tools/_console.py",
     "tools/build.py",
+    "tools/whitebear.iss", "tools/test_installer.ps1",
     "tools/make_logo.py",
     "tools/version_info.txt",
     "tools/publish_github.py",

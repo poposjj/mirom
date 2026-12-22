@@ -125,7 +125,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         with patch.object(M, "http_connect", connection), patch.object(M, "detect_disk",
                                                                        return_value=("ssd", "SSD")):
             wait("document.body.dataset.ready==='yes'")
-            assert w.windowTitle() == f"白熊下载器  {M.VERSION} Beta {M.BETA_NUMBER}  ·  作者QQ:2170209550(周六、日上线)"
+            version = M.VERSION + (f" Beta {M.BETA_NUMBER}" if M.BETA_NUMBER else "")
+            assert w.windowTitle() == f"白熊下载器  {version}  ·  作者QQ:2170209550(周六、日上线)"
             assert w.windowHandle().title() == w.windowTitle()
             print("PASS 桌面窗口标题包含版本号、作者 QQ 和周末上线时间")
             wait("document.fonts.size===3 && Array.from(document.fonts).every(f=>f.status==='loaded')")
@@ -145,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             w.resize(900, 570)
             js("document.querySelector('nav [data-tab=settings]').click()")
             wait("!$('settings').hidden && $('contactQQ').textContent==='2170209550'")
-            assert js("$('aboutVer').textContent") == f"v{M.VERSION} Beta {M.BETA_NUMBER}"
+            assert js("$('aboutVer').textContent") == f"v{version}"
             assert js("$('contact').innerText.includes('侵权联系') && !$('contact').innerText.includes('电话')")
             js("$('references').querySelector('summary').click()")
             wait("$('references').open && $('settings').scrollWidth===$('settings').clientWidth")

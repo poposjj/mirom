@@ -7,6 +7,33 @@
 
 ## [4.0.0]
 
+**白熊下载器 4.0.0 正式版 · Windows 64 位**
+
+[下载安装程序](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe) · [SHA-256 校验文件](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe.sha256)
+
+### 安装和升级
+
+- 下载 `WhiteBear-Downloader-4.0.0-win64-Setup.exe`，双击后按中文向导安装。安装包包含程序和运行组件，需要管理员权限。
+- 默认安装到 `C:\Program Files\白熊下载器`，可在安装时选择其他磁盘或目录。程序安装目录与固件下载目录相互独立。
+- 自动为所有用户创建桌面和开始菜单快捷方式。桌面快捷方式固定创建。开机自启动默认关闭，如需使用可在安装时勾选，设置对所有用户生效。
+- 使用过 3.0.0 或 4.0.0 Beta 的用户请先退出旧程序。安装后沿用同一 Windows 账户的设置、收藏和下载记录。原便携版目录可保留，请勿与安装目录混用。
+- 可在 Windows「已安装的应用」中卸载。卸载保留个人设置和已下载的固件。
+
+### 从 3.0.0 升级会看到什么
+
+- MiRom 更名为白熊下载器。默认打开小米库，点击左上角按钮可切换小米、红米、POCO、一加、OPPO、真我、vivo、iQOO、华为和荣耀。
+- 各品牌共用收藏夹和下载清单。支持跨品牌勾选后一键下载，独立点击的下载分开管理。
+- 同步公开目录，按实际线路调节连接。任务列表显示当前线路和实测文件长度，支持共享限速、分组暂停和断点续传。
+- 新增首次使用引导。设置底部可查看引用站点、免责声明并复制侵权联系 QQ。
+
+### 已知限制
+
+各地区和版本以来源实际公开的内容为准。部分网盘有登录或配额限制，华为和荣耀部分资源为独立组件。刷机前请核对机型、地区、起始版本和包类型，并备份数据。
+
+[使用说明和截图](https://github.com/poposjj/mirom/blob/v4.0.0/README.md) · [反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+
+## [4.0.0-beta.2]
+
 **白熊下载器 4.0.0 Beta 2 · Windows 64 位**
 
 下载下方的 `WhiteBear-Downloader-4.0.0-beta.2-win64.zip`，完整解压到新目录，双击 `白熊下载器.exe`。请保留同目录的 `_internal` 文件夹。另附同名 SHA-256 校验文件。已有设置、收藏和下载记录可继续使用。

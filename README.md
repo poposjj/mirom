@@ -4,11 +4,11 @@
 
 # 白熊下载器
 
-**4.0.0 Beta 2 · Windows 64 位**
+**4.0.0 正式版 · Windows 64 位**
 
 在一个窗口里查找手机固件，比较下载线路，批量下载不同品牌的系统包。
 
-[下载 Beta 2](https://github.com/poposjj/mirom/releases/tag/v4.0.0-beta.2)　·　[使用说明](docs/使用说明.txt)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
+[下载 Windows 安装包](https://github.com/poposjj/mirom/releases/download/v4.0.0/WhiteBear-Downloader-4.0.0-win64-Setup.exe)　·　[正式版发布页](https://github.com/poposjj/mirom/releases/tag/v4.0.0)　·　[使用说明](docs/使用说明.txt)　·　[更新日志](CHANGELOG.md)　·　[反馈问题](https://github.com/poposjj/mirom/issues/new/choose)
 
 </div>
 
@@ -16,14 +16,14 @@
 
 ## 使用
 
-1. 下载发布页里的 `WhiteBear-Downloader-4.0.0-beta.2-win64.zip`，完整解压后双击 `白熊下载器.exe`。请保留同目录的 `_internal` 文件夹。
+1. 下载 `WhiteBear-Downloader-4.0.0-win64-Setup.exe`，双击并按中文向导安装。需要管理员权限，默认安装到 `C:\Program Files\白熊下载器`，可改到其他盘。桌面快捷方式固定创建。登录时自启动默认关闭，勾选后对所有用户生效。
 2. 启动时默认打开小米。首次启动的箭头会指向品牌按钮，点击「切换点这里」或左上角的图标即可切换品牌。按 `Ctrl+K` 搜索机型或代号。右上角可以切换国家或地区。
 3. 核对硬件型号、地区、版本和包类型。点击版本展开文件名和可用线路。单击「下载」立即开始，也可跨品牌勾选多个文件，再点「一键下载」。
 4. 进入「下载」查看分组、速度曲线和任务记录。文件默认保存到系统下载文件夹。代理跟随系统，设置里可以更改保存位置和总限速。
 
 5. 在「设置」底部查看免责声明。展开「引用站点」可按品牌查看 11 个来源入口，点击站点名会打开系统浏览器。侵权反馈可直接复制作者 QQ。
 
-这是原 MiRom 项目的测试版。程序内版本号为 4.0.0，保留原来的设置、收藏和下载记录。建议解压到新目录，避免与旧版的运行文件混用。需要稳定版可访问[正式发布页](https://github.com/poposjj/mirom/releases/latest)。
+从 3.0.0 或 Beta 版升级时请先退出旧程序，并选择独立的安装目录。原设置、收藏和下载记录继续保留。重新运行安装包可以修改自启动选项。可在 Windows「已安装的应用」中卸载，不会删除下载的固件。
 
 | 切换品牌 | 选择国家或地区 |
 | --- | --- |
@@ -164,7 +164,7 @@ Windows 图形程序可执行 `白熊下载器.exe --selftest` 和 `白熊下载
 
 ## 打包
 
-建议在 Windows 64 位的 Python 3.12 虚拟环境运行。4.0 桌面版使用 PySide6、beautifulsoup4，Windows 版还使用 truststore 读取系统证书。完整依赖还包含旧版界面测试所需的包。
+建议在 Windows 64 位的 Python 3.12 虚拟环境运行。制作安装包需安装 [Inno Setup 7](https://jrsoftware.org/isdl.php) 并包含简体中文语言文件。可用环境变量 `ISCC` 指定编译器 `ISCC.exe` 的完整路径。4.0 桌面版使用 PySide6、beautifulsoup4，Windows 版还使用 truststore 读取系统证书。完整依赖还包含旧版界面测试所需的包。
 
 ~~~powershell
 python -m pip install -r requirements.txt pyinstaller
@@ -180,10 +180,10 @@ python tests/test_download.py
 python tests/test_settings.py
 python tests/test_gui_buttons.py
 python tests/test_edge.py
-python tools/build.py --skip-logo --zip
+python tools/build.py --installer
 ~~~
 
-构建脚本检查资源并离屏运行冻结后的程序，验证页面能够渲染，再生成 Windows ZIP。分发时保留整个目录。旧界面可通过源码 python mirom_gui.py --classic 运行。
+构建脚本检查资源并离屏运行冻结后的程序，验证页面能够渲染，再生成 Windows 安装程序。可用 `--zip` 单独构建便携包。旧界面可通过源码 python mirom_gui.py --classic 运行。
 
 ## 免责声明
 

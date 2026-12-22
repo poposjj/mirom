@@ -8,7 +8,7 @@ body:
       value: |
         感谢反馈！为了能快速定位，请把下面几项填一下。
 
-        在解压目录打开 PowerShell，运行 `.\白熊下载器.exe --diag 报告.txt`。分享报告前请先检查并隐去个人信息。
+        在安装目录打开 PowerShell，运行 `.\白熊下载器.exe --diag "$env:TEMP\白熊报告.txt"`。分享报告前请先检查并隐去个人信息。
 
   - type: textarea
     id: what-happened
@@ -68,9 +68,9 @@ body:
       label: 软件版本
       description: 可在窗口标题栏或设置页底部查看
       options:
+        - 4.0.0
         - 4.0.0 Beta 2
         - 4.0.0 Beta 1
-        - 4.0.0
         - 3.0.0
         - 2.0.0
         - 1.1.0
@@ -84,7 +84,8 @@ body:
     attributes:
       label: 怎么运行的
       options:
-        - 下载的 exe 包（解压双击）
+        - Windows 安装版（Setup.exe）
+        - 旧版便携包（解压后运行）
         - 从源码跑（python launcher.py）
         - 命令行模式（python mirom.py）
     validations:
@@ -94,7 +95,7 @@ body:
     id: os
     attributes:
       label: 操作系统
-      placeholder: Windows 11 64 位，白熊下载器 4.0.0 Beta 2
+      placeholder: Windows 11 64 位，白熊下载器 4.0.0
     validations:
       required: true
 

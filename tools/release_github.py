@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-把打包好的 dist\\白熊下载器 压成 zip 并发布到 GitHub Releases。
+把打包好的 dist\\白熊下载器 制作成安装程序并发布到 GitHub Releases。
 
 源码放在仓库，Windows 程序和 SHA-256 校验文件随 Release 发布。
 
 用法:
   set GH_TOKEN=github_pat_xxx
-  python tools/release_github.py --beta     # 打包并发布 v4.0.0-beta.2
-  python tools/release_github.py --no-upload  # 只压 zip, 不上传
+  python tools/release_github.py             # 制作并发布当前正式版安装包
+  python tools/release_github.py --no-upload  # 只制作安装包，不上传
 """
 import hashlib
 import json
@@ -16,7 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import zipfile
+from build import build_installer
 
 _HERE0 = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE0)
@@ -25,7 +25,6 @@ from _console import force_utf8      # noqa: E402
 force_utf8()          # 英文版 Windows 上中文输出会崩, 见 _console.py
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIST = os.path.join(ROOT, "dist", "白熊下载器")
 REPO = "poposjj/mirom"
 sys.path.insert(0, ROOT)
 from mirom import BETA_NUMBER, VERSION
@@ -58,29 +57,6 @@ def call(method, path, body=None, ok=(200, 201, 204)):
         raise RuntimeError("HTTP %s: %s" % (e.code, e.read().decode("utf-8", "replace")[:300]))
 
 
-def make_zip():
-    if not os.path.isdir(DIST):
-        raise SystemExit("先打包: %s 不存在" % DIST)
-    prefix = "WhiteBear-Downloader" if BETA else "白熊下载器"
-    out = os.path.join(ROOT, "dist", f"{prefix}-{TAG[1:]}-win64.zip")
-    print("  正在压缩 Windows 程序…")
-    t0 = time.time()
-    n = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for dirpath, _dirs, files in os.walk(DIST):
-            for fn in files:
-                fp = os.path.join(dirpath, fn)
-                arc = os.path.join("白熊下载器", os.path.relpath(fp, DIST))
-                z.write(fp, arc)
-                n += 1
-    sz = os.path.getsize(out)
-    print("  %d 个文件 -> %.1f MB (压缩率 %.0f%%), 耗时 %.0fs"
-          % (n, sz / 1048576.0, sz * 100.0 / max(1, sum(
-              os.path.getsize(os.path.join(dp, f))
-              for dp, _d, fs in os.walk(DIST) for f in fs)), time.time() - t0))
-    return out
-
-
 def upload_asset(rel, path):
     """保留已有附件，仅上传新文件。"""
     name = os.path.basename(path)
@@ -95,7 +71,7 @@ def upload_asset(rel, path):
         data = f.read()
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Authorization", "Bearer " + tok())
-    req.add_header("Content-Type", "application/zip" if name.endswith(".zip") else "text/plain")
+    req.add_header("Content-Type", "application/octet-stream" if name.endswith(".exe") else "text/plain")
     req.add_header("Content-Length", str(size))
     req.add_header("User-Agent", "mirom-release")
     try:
@@ -116,9 +92,11 @@ def main():
     if "--help" in sys.argv:
         print(__doc__)
         return 0
-    zip_path = make_zip()
+    if BETA != bool(BETA_NUMBER):
+        raise SystemExit("版本通道不匹配。测试版使用 --beta，正式版不带该参数")
+    package = str(build_installer())
     if "--no-upload" in sys.argv:
-        print("\n  [--no-upload] 已生成: %s" % zip_path)
+        print("\n  [--no-upload] 已生成: %s" % package)
         return 0
 
     print("\n  创建 Release %s ..." % TAG)
@@ -145,13 +123,13 @@ def main():
 
     if bool(rel.get("prerelease"))!=BETA:
         raise SystemExit("目标发布通道不一致")
-    checksum = Path(zip_path+".sha256")
+    checksum = Path(package+".sha256")
     digest = hashlib.sha256()
-    with open(zip_path,"rb") as src:
+    with open(package,"rb") as src:
         for block in iter(lambda:src.read(1024*1024),b""):
             digest.update(block)
-    checksum.write_text(f"{digest.hexdigest()}  {Path(zip_path).name}\n",encoding="utf8")
-    upload_asset(rel,zip_path)
+    checksum.write_text(f"{digest.hexdigest()}  {Path(package).name}\n",encoding="utf8")
+    upload_asset(rel,package)
     upload_asset(rel,str(checksum))
     print("\n" + "=" * 62)
     print("  完成!  https://github.com/%s/releases" % REPO)

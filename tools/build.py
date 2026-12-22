@@ -11,7 +11,8 @@
 用法:
     python tools/build.py                 # 完整打包
     python tools/build.py --skip-logo     # 跳过图标生成 (图标没改时省几秒)
-    python tools/build.py --zip           # 打完再压一个 zip
+    python tools/build.py --installer     # 创建 Windows 安装程序
+    python tools/build.py --zip           # 可选的便携 ZIP
 
 by poposjj
 """
@@ -33,7 +34,7 @@ from _console import force_utf8      # noqa: E402
 force_utf8()
 
 sys.path.insert(0, ROOT)
-from mirom import VERSION
+from mirom import BETA_NUMBER, VERSION
 from launcher import check_bundle
 from pathlib import Path
 
@@ -59,9 +60,35 @@ def run(cmd, **kw):
     return subprocess.run(cmd, cwd=ROOT, **kw)
 
 
+def build_installer():
+    """从完整的 PyInstaller 目录制作独立安装包。"""
+    compiler = os.environ.get("ISCC") or shutil.which("ISCC.exe")
+    if not compiler:
+        for root in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            nested = "Programs" if root == "LOCALAPPDATA" else ""
+            if not os.environ.get(root):
+                continue
+            candidate = Path(os.environ[root]) / nested / "Inno Setup 7" / "ISCC.exe"
+            if candidate.is_file():
+                compiler = str(candidate)
+                break
+    if not compiler or not Path(compiler).is_file():
+        raise SystemExit("请安装 Inno Setup 7 或将环境变量 ISCC 设置为 ISCC.exe 的完整路径")
+    version = VERSION + (f"-beta.{BETA_NUMBER}" if BETA_NUMBER else "")
+    output = Path(ROOT) / "dist" / f"WhiteBear-Downloader-{version}-win64-Setup.exe"
+    if not (output.parent / "白熊下载器" / "白熊下载器.exe").is_file():
+        raise SystemExit("请先运行 python tools/build.py 生成程序目录")
+    run([compiler, "/Qp", f"/DProductVersion={VERSION}", f"/DPackageVersion={version}",
+         "tools/whitebear.iss"], check=True)
+    if not output.is_file() or output.stat().st_size < 1024 * 1024:
+        raise SystemExit("未生成完整的安装包")
+    return output
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="打包白熊下载器")
+    parser.add_argument("--installer", action="store_true", help="创建独立 Windows 安装程序")
     parser.add_argument("--zip", action="store_true", help="打包后压缩目录")
     parser.add_argument("--skip-logo", action="store_true", help="复用现有图标")
     args = parser.parse_args()
@@ -159,6 +186,8 @@ def main():
             raise SystemExit("打包后的界面未能渲染")
         print("  EXE 自检与离屏渲染通过")
 
+    installer = build_installer() if args.installer else None
+
     # 5) 可选 zip
     if args.zip:
         z = os.path.join(ROOT, "dist", "白熊下载器-%s-win64.zip" % VERSION)
@@ -172,7 +201,10 @@ def main():
     print("\n" + "=" * 62)
     print("  打包完成!   %.0fs" % (time.time() - t0))
     print("  产物: %s" % exe)
-    print("  分发时请打包整个 dist\\白熊下载器 文件夹 (不能只发 exe)")
+    if installer:
+        print("  安装包: %s" % installer)
+    else:
+        print("  分发时请保留整个程序目录")
     print("=" * 62)
     return 0
 
