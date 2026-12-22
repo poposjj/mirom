@@ -163,7 +163,9 @@ function regionText(raw){
  const name=alias[country]||countries[country.toLowerCase()]||country
  const code=Object.keys(countries).find(k=>countries[k]===name&&k!=='uk')
  if(code){
-   const flag=String.fromCodePoint(...[...code].map(c=>0x1f1e6+c.charCodeAt(0)-97))
+   // 只映射显示用的旗帜，固件仍按原始地区筛选。
+   const flagCode=code==='tw'?'cn':code
+   const flag=String.fromCodePoint(...[...flagCode].map(c=>0x1f1e6+c.charCodeAt(0)-97))
    const title=name==='中国'?'中国（国行）':name==='欧洲'?'欧洲版':name
    return flag+'  '+title
  }
