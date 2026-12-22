@@ -320,6 +320,11 @@ function message(raw){
  const e=JSON.parse(raw)
  switch(e.type){
  case 'cloudChecked':finishCloud(e.direct);break
+ case 'presence':
+   $('presenceToggle').checked=e.enabled
+   $('presenceToggle').disabled=!e.available
+   $('presenceState').textContent=e.status
+   break
  case 'init':
    prefs=e.prefs
    countries=e.countries||{}
@@ -574,6 +579,23 @@ $('cancel').onclick=()=>send('cancel',{id:task.id})
 $('retry').onclick=()=>submitFiles([{retry:task.id,page:task.page,row:task.row}])
 for(const id of ['reset','folder'])$(id).onclick=()=>send(id)
 all('.open').forEach(b=>b.onclick=()=>send('open',{id:!$('task').hidden&&tab!=='settings'?task?.id:null}))
+function presenceDialog(ask){
+ $('presenceAgree').hidden=!ask
+ $('presenceBack').textContent=ask?'暂不开启':'知道了'
+ $('presenceDialog').showModal()
+}
+$('presenceToggle').onchange=()=>{
+ if($('presenceToggle').checked){
+   $('presenceToggle').checked=false
+   presenceDialog(true)
+ }else send('presence',{enabled:false})
+}
+$('presenceInfo').onclick=()=>presenceDialog(false)
+$('presenceBack').onclick=()=>$('presenceDialog').close()
+$('presenceAgree').onclick=()=>{
+ $('presenceDialog').close()
+ send('presence',{enabled:true})
+}
 $('limiter').onchange=()=>{
  $('limitRow').hidden=!$('limiter').checked
  if(!$('limiter').checked)send('limit',{value:0})

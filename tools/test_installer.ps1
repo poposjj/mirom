@@ -4,6 +4,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw '安装验收需要临时 GitHub Windows 构建机'
 }
 $version = python -c "import mirom; print(mirom.VERSION)"
+$betaNumber = python -c "import mirom; print(mirom.BETA_NUMBER)"
+$packageVersion = if ([int]$betaNumber -gt 0) { "$version-beta.$betaNumber" } else { $version }
 $setup = Get-Item -LiteralPath $env:WHITEBEAR_SETUP
 $default = 'C:\Program Files\白熊下载器'
 $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
@@ -53,7 +55,7 @@ function Test-InstalledCopy([string]$Directory, [bool]$AutoStart) {
             throw "快捷方式与安装目标不符，预期 $exe 和 $Directory"
         }
     }
-    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $version) { throw '缺少卸载记录或版本不符' }
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne $packageVersion) { throw '缺少卸载记录或版本不符' }
     $shot = Join-Path $root "$([guid]::NewGuid()).png"
     Invoke-SetupProcess $exe @('--shot', ('"{0}"' -f $shot))
     if ((Get-Item -LiteralPath $shot).Length -lt 10000) { throw '安装后的界面未能渲染' }

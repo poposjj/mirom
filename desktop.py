@@ -17,6 +17,7 @@ import mirom as M
 import vendors
 import feeds
 from transfers import TransferPool
+from presence import Presence
 from catalog import Catalog, INDEX, SITE, read_json, save_json
 from PySide6.QtCore import QFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QIcon
@@ -191,6 +192,7 @@ def load_history(path):
 
 class Bridge(QObject):
     updateUI = Signal(str)
+    presence_update = Signal(object)
     returned_job = Signal(object)
     returned = Signal(object)
     stopped = Signal()
@@ -201,6 +203,8 @@ class Bridge(QObject):
         self.store = Catalog(data / "catalog")
         self.pref_file = data / "preferences.json"
         self.prefs = load_preferences(self.pref_file)
+        self.presence = Presence(data, self.presence_update.emit, snapshot=snapshot)
+        self.presence_update.connect(self.show_presence)
         self.seed = read_json(WEB / "starter.json", {})
         self.seed.update(read_json(WEB / "vendors.json", {}))
         self.brand = "xiaomi"
@@ -248,6 +252,13 @@ class Bridge(QObject):
 
     def post(self, kind, **kwargs):
         self.updateUI.emit(json.dumps(dict(type=kind, **kwargs), ensure_ascii=False))
+
+    @Slot(object)
+    def show_presence(self, event=None):
+        if event is not None:
+            self.presence.accept(event)
+        self.post("presence", enabled=self.presence.enabled, status=self.presence.status,
+                  available=not self.snapshot)
 
     def persist(self):
         try:
@@ -608,9 +619,16 @@ class Bridge(QObject):
                       history=self.history, countries=vendors.REGIONS, contactQQ=CONTACT_QQ,
                       guide=not self.snapshot and not self.prefs["brand_guide_seen"],
                       references={group: list(sites) for group, sites in REFERENCES.items()})
+            self.presence.start()
+            self.show_presence()
             self.request_index(True)
             if not self.snapshot:
                 self.timer.start()
+        elif action == "presence":
+            try:
+                self.presence.change(msg.get("enabled"))
+            finally:
+                self.show_presence()
         elif action == "brand" and msg.get("brand") in vendors.BRANDS:
             self.current_models = {}
             self.brand = msg["brand"]
@@ -751,6 +769,7 @@ class Window(QMainWindow):
             event.ignore()
             return
         self.bridge.timer.stop()
+        self.bridge.presence.close()
         self.server.shutdown()
         self.server.server_close()
         super().closeEvent(event)
@@ -805,6 +824,7 @@ def main():
             QTimer.singleShot(30000, lambda: app.exit(2))
         w.show()
         code = app.exec()
+        w.bridge.presence.finish()
         if args.shot:
             w.close()
         return code

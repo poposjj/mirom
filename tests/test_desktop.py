@@ -107,6 +107,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     folder = Path(tmp)
     w = Window(folder)
+    reports = []
+
+    def fake_presence(key, run, event):
+        reports.append(event)
+        return dict(ok=True, name="白熊 1234-567890", ipAvailable=True)
+
+    w.bridge.presence.transport = fake_presence
     w.bridge.seed = {}
     assert w.bridge.prefs["folder"] == downloads_dir()
     w.bridge.prefs.update(folder=tmp, limit=2)
@@ -158,6 +165,21 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             w.resize(900, 570)
             js("document.querySelector('nav [data-tab=settings]').click()")
             wait("!$('settings').hidden && $('contactQQ').textContent==='2170209550'")
+            wait("!$('presenceToggle').disabled && !$('presenceToggle').checked")
+            js("$('presenceInfo').click()")
+            wait("$('presenceDialog').open && $('presenceAgree').hidden")
+            js("$('presenceBack').click();$('presenceToggle').click()")
+            wait("$('presenceDialog').open && !$('presenceAgree').hidden && !$('presenceToggle').checked")
+            assert js("$('presenceDialog').scrollWidth===$('presenceDialog').clientWidth")
+            js("$('presenceBack').click()")
+            assert not reports and not (folder / "presence.json").exists()
+            js("$('presenceToggle').click();$('presenceAgree').click()")
+            wait("$('presenceToggle').checked && $('presenceState').textContent.includes('白熊 1234-567890')")
+            assert reports == ["online"] and (folder / "presence.json").is_file()
+            js("$('presenceToggle').click()")
+            wait("!$('presenceToggle').checked && $('presenceState').textContent.includes('已移除')")
+            assert reports == ["online","erase"] and not (folder / "presence.json").exists()
+            print("PASS 在线状态同步默认关闭，查看或取消不报到，同意后显示编号，关闭清除授权并删除记录")
             assert js("$('aboutVer').textContent") == f"v{version}"
             assert js("$('contact').innerText.includes('侵权联系') && !$('contact').innerText.includes('电话')")
             js("$('references').querySelector('summary').click()")

@@ -162,6 +162,13 @@
     </div>
     <div class="explain"><i data-i="check"></i>自动选择下载线路，代理跟随系统。有校验值时自动核对文件。</div>
     <p id="locked" hidden>全部任务结束后可以修改设置。</p>
+    <div class="box" id="presenceBox">
+      <div class="row"><i class="accent" data-i="globe"></i><h2>在线状态同步</h2><span class="grow"></span>
+        <label class="toggle"><input id="presenceToggle" type="checkbox" aria-label="在线状态同步" aria-describedby="presenceNote" disabled><span></span></label>
+      </div>
+      <p id="presenceNote">可选。开启后，作者可查看随机安装编号、公网 IP 和软件是否运行。关闭后请求删除记录，不影响下载。</p>
+      <div class="row"><span id="presenceState" role="status">未开启</span><span class="grow"></span><button id="presenceInfo" class="text">了解详情</button></div>
+    </div>
     <div class="box" id="disclosure">
       <div class="row"><i class="accent" data-i="info"></i><h2>免责声明</h2></div>
       <p>白熊下载器是独立项目，仅提供公开固件的检索和下载，不提供刷机服务。品牌名称和图标仅用于识别设备。</p>
@@ -183,6 +190,14 @@
   </section>
 </main>
 
+<dialog id="presenceDialog" aria-labelledby="presenceTitle">
+  <h2 id="presenceTitle">在线状态同步</h2>
+  <p>此功能供作者统计当前在线安装数。无需账号。开启后，本机生成随机标识，每次启动和运行时每分钟向白熊状态服务报到一次，正常退出时通知服务器。</p>
+  <p>作者可查看白熊编号、连接的公网 IP、运行状态和时间。代理下可能显示代理出口。此功能不上传硬件信息、下载内容、目录、收藏或 GitHub 账号。</p>
+  <p>服务由 ChatGPT Sites 托管，地址为 <b>whitebear-presence.poposjj.chatgpt.site</b>。超过 3 分钟未报到会显示离线。仅显示最近 24 小时的记录，过期后在下次上报或查看时清理。</p>
+  <p>可以随时关闭并请求删除记录。不同意也可以正常下载。</p>
+  <div class="row"><span class="grow"></span><button class="plain" id="presenceBack" autofocus>暂不开启</button><button id="presenceAgree" class="primary">同意并开启</button></div>
+</dialog>
 <dialog id="confirmArchive" aria-labelledby="archiveTitle">
   <h2 id="archiveTitle">下载第三方存档？</h2>
   <p id="archiveCount"></p>

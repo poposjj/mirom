@@ -98,6 +98,11 @@ footer{color:var(--gray);font-size:12px;height:50px;flex:none}footer .icon{width
 .empty{color:var(--gray);padding:42px 16px;text-align:center}.empty h2{color:var(--ink);margin:12px 0 0}.empty>i{width:34px;height:34px;color:var(--accent)}.empty .primary{margin-top:22px}
 #noTask{padding:70px 12px}.about{margin-top:18px;color:var(--gray);font-size:12px;text-align:center}
 #disclosure{padding-bottom:20px}
+#presenceNote,#presenceDialog p{line-height:1.7;margin:10px 0 14px}
+#presenceState{font-size:14px;color:#52637a;user-select:text}
+#presenceDialog{width:min(500px,90vw);border:0;border-radius:18px;color:var(--ink);padding:24px;max-height:90vh}
+#presenceDialog p{font-size:14px;overflow-wrap:anywhere;color:#455366;user-select:text}
+#presenceDialog::backdrop{background:#11182766;backdrop-filter:blur(3px)}
 #disclosure p{line-height:1.75;margin-top:6px;user-select:text}
 #references,#contact{border-top:1px solid var(--line)}
 #references{margin-top:18px}

@@ -67,7 +67,10 @@ jobs:
         run: python tests/test_adaptive.py
 
       - name: 本机界面、自动同步与下载详情
-        run: python tests/test_desktop.py
+        run: |
+          python tests/test_presence.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/test_desktop.py
 
       - name: 分组队列与共享带宽测试
         run: python tests/test_transfers.py
